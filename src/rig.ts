@@ -4,7 +4,6 @@ import { classify, type Mode } from './gesture'
 import { clamp, sides, vec, type Side } from './suit'
 type Vector=T.Vector3
 const DOWN=vec(0,-1)
-const Z=vec(0,0,1)
 const midpoint=(a:Vector,b:Vector)=>a.clone().lerp(b,.5)
 const delta=(a:Vector,b:Vector)=>b.clone().sub(a)
 const xy=(v:Vector)=>vec(v.x,v.y)
@@ -19,6 +18,8 @@ const orientation=(right:Vector,up:Vector)=>{
 }
 
 export class Frame {
+  pressing=false
+  pressDepth?:number
   center=vec()
   unit=1
   mode:Record<Side,Mode>={L:'off',R:'off'}
@@ -41,11 +42,12 @@ export class Frame {
     this.attach('Reactor','Chest',vec(0,-.337,.421))
     // Keep the emitter round under strong foreshortening.
     this.bones.Reactor.scale.y=width
-    this.add('Spine Abs0 Abs1 Abs2 Abs3',hip.clone().multiplyScalar(.65/1.4),q.clone().slerp(waist,.32),scale)
+    this.bones.Reactor.scale.z=1.12
+    this.add('Spine Abs0 Abs1 Abs2 Abs3',hip.clone().multiplyScalar(.65/1.4),q.clone().slerp(waist,.32),vec(width*1.08,k,1.055))
     this.add('Pelvis',hip,waist,vec(width,1,1))
   }
   head(pos:Vector,q:T.Quaternion,size:number){
-    this.add('Cowl Visor',pos,q,vec(size,size,size))
+    this.add('Cowl Visor',pos,q,vec(size*1.035,size,size*1.03))
     const neck=pos.clone().add(vec(0,-.16*size,-.015).applyQuaternion(q))
     this.add('Neck',vec(),direction(neck.clone().negate()),vec(Math.sqrt(size),clamp(neck.length()/.256,.55,2.65),Math.sqrt(size)))
   }
@@ -95,20 +97,72 @@ export class Frame {
       }
     }
   }
-  // Dampen subpixel drift at rest, follow fast movements immediately.
+  copy(){
+    const frame=new Frame()
+    frame.center.copy(this.center)
+    frame.unit=this.unit
+    frame.mode=this.mode
+    frame.pressing=this.pressing
+    for(const [name,b] of Object.entries(this.bones))frame.add(name,b.pos,b.q,b.scale)
+    return frame
+  }
+  // Use a shared, time-based response for every joint instead of easing each
+  // armor plate independently. Refit both endpoints after interpolation.
   follow(next:Frame,ms:number){
-    const k=clamp(ms,12,140)
-    const f=(speed:number)=>1-Math.exp(-k*(.021+Math.min(.115,speed)))
-    this.center.lerp(next.center,f(this.center.distanceTo(next.center)/this.unit*.49))
-    this.unit=T.MathUtils.lerp(this.unit,next.unit,f(Math.abs(this.unit-next.unit)/this.unit*.32))
-    for(const [name,b] of Object.entries(next.bones)){
-      const a=this.bones[name]
-      const gain=f(a.pos.distanceTo(b.pos)*.56)
+    const dt=clamp(ms,1,110)
+    const motion=next.center.distanceTo(this.center)/this.unit
+    const gain=1-Math.exp(-dt*(.026+Math.min(.055,motion*.43)))
+    const rotationGain=1-Math.exp(-dt*.026)
+    this.center.lerp(next.center,gain)
+    this.unit=T.MathUtils.lerp(this.unit,next.unit,gain)
+    const bones=this.bones
+    for(const key in bones){
+      const a=bones[key],b=next.bones[key]
       a.pos.lerp(b.pos,gain)
-      a.q.slerp(b.q,f(a.q.angleTo(b.q)*.22))
-      a.scale.lerp(b.scale,f(a.scale.distanceTo(b.scale)*.17))
+      a.q.slerp(b.q,rotationGain)
+      a.scale.lerp(b.scale,gain)
+    }
+    const chest=bones.Chest,hip=bones.Pelvis.pos
+    const k=hip.length()/1.4
+    chest.scale.y=k
+    for(const key of ['PectoralL','PectoralR']){
+      bones[key].q.copy(chest.q)
+      bones[key].scale.copy(chest.scale)
+      bones[key].pos.copy(chest.pos)
+    }
+    bones.Reactor.pos.set(0,-.337,.421).multiply(chest.scale).applyQuaternion(chest.q).add(chest.pos)
+    bones.Reactor.q.copy(chest.q)
+    for(const key of ['Spine','Abs0','Abs1','Abs2','Abs3']){
+      bones[key].pos.copy(hip).multiplyScalar(.65/1.4)
+      bones[key].scale.y=k
+      bones[key].q.copy(chest.q).slerp(bones.Pelvis.q,.32)
+    }
+    bones.Visor.pos.copy(bones.Cowl.pos)
+    bones.Visor.q.copy(bones.Cowl.q)
+    const v=vec()
+    const connect=(a:string,b:string,length:number)=>{
+      const start=bones[a]
+      v.subVectors(bones[b].pos,start.pos)
+      const l=v.length()
+      if(l<.015)return
+      start.scale.y=l/length
+      start.q.setFromUnitVectors(DOWN,v.normalize())
+    }
+    for(const s of sides){
+      bones['Shoulder'+s].pos.copy(bones['Upper'+s].pos)
+      bones['Elbow'+s].pos.copy(bones['Fore'+s].pos)
+      bones['Knee'+s].pos.copy(bones['Shin'+s].pos)
+      connect('Upper'+s,'Fore'+s,.74)
+      connect('Fore'+s,'Palm'+s,.67)
+      connect('Thigh'+s,'Shin'+s,1.07)
+      connect('Shin'+s,'Boot'+s,1.05)
+      for(let i=0;i<15;i+=3){
+        connect('Finger'+s+i,'Finger'+s+(i+1),.084)
+        connect('Finger'+s+(i+1),'Finger'+s+(i+2),.084)
+      }
     }
     this.mode=next.mode
+    this.pressing=next.pressing
   }
 }
 
@@ -153,7 +207,7 @@ export function solve(data:Finding,aspect:number):Frame|null{
   const front=right.x>=0?1:-1
   const q=orientation(right,hip.clone().negate())
   const waist=hasPose&&confidentHip?q.clone().slerp(orientation(delta(joints[23],joints[24]),hip.clone().negate()),.55):q.clone()
-  const width=clamp(right.length()*1.065,1.04,1.2)
+  const width=clamp(right.length()*1.095,1.09,1.22)
   f.body(hip,q,waist,width)
   const match=hasFace&&(!hasPose||transform(faceCenter).distanceTo(xy(joints[0]))<.69)
   if(match){
@@ -180,6 +234,18 @@ export function solve(data:Finding,aspect:number):Frame|null{
   }
 
   const clouds=data.hands.map(hand=>hand.map(d=>project(d).sub(f.center).divideScalar(unit)))
+  // Fingertips or palm center touching the sternum. When the hand is too
+  // small for the hand model, use the pose model's index and thumb tips.
+  const core=xy(f.bones.Reactor.pos)
+  const chest=xy(hip).multiplyScalar(.284)
+  const near=(v:Vector,r:number)=>Math.min(xy(v).distanceTo(core),xy(v).distanceTo(chest))<r
+  f.pressing=clouds.some(c=>[4,8,12,16,20,9].some(i=>near(c[i],.206))) ||
+    hasPose&&[15,16,17,18,19,20,21,22].some(i=>(pose[i].visibility??0)>.54 && near(joints[i],.197))
+  if(f.pressing&&hasPose){
+    const nearest=[15,16].filter(i=>(pose[i].visibility??0)>.52)
+      .sort((a,b)=>xy(joints[a]).distanceTo(core)-xy(joints[b]).distanceTo(core))[0]
+    if(nearest!=null&&near(joints[nearest],.62)) f.pressDepth=joints[nearest].z
+  }
   // Associate hands by distance to both wrists before solving either arm.
   // With a cropped pose the model may put a wrist below the image. Match
   // an otherwise unassigned hand to the nearest shoulder in that case.
@@ -229,7 +295,7 @@ export function solve(data:Finding,aspect:number):Frame|null{
       elbow.lerp(projected,.85)
     }
     if(wrist.z>.54 && wrist.y>-.49)elbow.z=Math.max(elbow.z,.23)
-    f.arm(side,shoulder,elbow,wrist,clamp(.99+elbow.z*.13,1,1.27),handSize)
+    f.arm(side,shoulder,elbow,wrist,clamp(1.08+elbow.z*.13,1.075,1.3),handSize)
 
     const thigh=hip.clone().add(vec(s*.226*width,0).applyQuaternion(waist))
     if(hasPose&&confidentHip)thigh.lerp(joints[23+i],.39)
@@ -240,7 +306,12 @@ export function solve(data:Finding,aspect:number):Frame|null{
       const toe=delta(joints[29+i],joints[31+i])
       foot.slerp(rotation(clamp(-toe.y,-.48,.48),Math.atan2(toe.x,toe.z)),.65)
     }
-    f.leg(side,thigh,knee,ankle,waist,foot,1.04)
+    if(hasPose && (pose[31+i].visibility??0)>.24){
+      const sole=joints[31+i]
+      ankle.x+=clamp(sole.x-ankle.x,-.158,.158)*.44
+      ankle.y=Math.min(ankle.y,Math.max(ankle.y-.16,sole.y+.164))
+    }
+    f.leg(side,thigh,knee,ankle,waist,foot,1.105)
   }
   return f
 }

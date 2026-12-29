@@ -14,7 +14,7 @@ export class Tracking {
   private startup=0
   private fallbackStarted=false
 
-  constructor(private video: HTMLVideoElement,private found:(result:Finding,input?:ImageBitmap)=>void,private failed:()=>void){
+  constructor(private video: HTMLVideoElement,private found:(result:Finding)=>void,private failed:()=>void){
     if(typeof OffscreenCanvas==='undefined'||typeof createImageBitmap==='undefined'){
       void this.fallback()
       return
@@ -26,7 +26,7 @@ export class Tracking {
         if(data.ready){clearTimeout(this.startup);this.ready=true;return}
         this.busy=false
         clearTimeout(this.timer)
-        this.found(data.result,data.input)
+        this.found(data.result)
       }
       this.worker.onerror=e=>{e.preventDefault();void this.fallback(e.message)}
       // Software GL cannot keep up with the GPU segmentation network.

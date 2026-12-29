@@ -2,8 +2,8 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 
-test('web model has a separate pivot for each independently tracked piece',()=>{
-  const buf=readFileSync('public/suit.glb')
+for(const file of ['mark-iv','mark-iv-hd'])test(file+' web model has a separate pivot for each independently tracked piece',()=>{
+  const buf=readFileSync('public/'+file+'.glb')
   assert.equal(buf.toString('ascii',0,4),'glTF')
   assert.equal(buf.readUInt32LE(8),buf.length)
   const model=JSON.parse(buf.toString('utf8',20,20+buf.readUInt32LE(12)))

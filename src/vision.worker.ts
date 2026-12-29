@@ -8,9 +8,9 @@ self.onmessage=async({data})=>{
       self.postMessage({ready:true})
     }else{
       const result=detector.detect(data.input,data.t)
-      const transfer=[data.input]
+      const transfer:Transferable[]=[]
       if(result.matte)transfer.push(result.matte.pixels.buffer)
-      self.postMessage({result,input:data.input},{transfer})
+      self.postMessage({result},{transfer})
     }
   }catch(e){
     self.postMessage({fault:String(e)})

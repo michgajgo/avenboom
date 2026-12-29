@@ -6,7 +6,7 @@
     "dev": "vite",
     "start": "vite preview",
     "build": "tsc --noEmit && vite build",
-    "model": "blender -b -t 2 --factory-startup --python-exit-code 1 -P tools/forge.py",
+    "model": "blender -b -t 2 --factory-startup --python-exit-code 1 -P tools/forge.py && blender -b -t 2 --factory-startup --python-exit-code 1 -P tools/forge.py -- --high",
     "test": "node --experimental-strip-types --test tests/*.test.mjs"
   },
   "dependencies": {

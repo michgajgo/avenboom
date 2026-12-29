@@ -10,3 +10,7 @@ https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/
 https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task
 
 Iron Man is a Marvel character. This is an unofficial fan project. No affiliation or endorsement is implied.
+
+Poly Haven CC0 assets (https://polyhaven.com/license)
+Studio Small 09 by Sergej Majboroda, https://polyhaven.com/a/studio_small_09
+Metal Plate by Rob Tuytel, https://polyhaven.com/a/metal_plate

@@ -2,7 +2,8 @@
 Coordinates are in shoulder spans (Y up, +Z towards the lens). Each moving
 part retains its tracking pivot in both the Blender file and the exported GLB.
 """
-import bpy, bmesh, math, os
+import bpy, bmesh, math, os, sys
+HD = "--high" in sys.argv
 from math import cos, sin, sqrt, pi, radians, copysign
 from mathutils import Vector
 from collections import defaultdict
@@ -59,7 +60,7 @@ def solid(v,f,mat,bevel=0,angle=.46,segments=2,flat=False):
     if bevel>0:
         edges=[e for e in bm.edges if e.is_manifold and e.calc_face_angle()>angle]
         if edges:
-            bmesh.ops.bevel(bm,geom=edges,offset=bevel,segments=segments,
+            bmesh.ops.bevel(bm,geom=edges,offset=bevel,segments=(segments+2 if HD else segments),
                 affect='EDGES',clamp_overlap=True,profile=.5,loop_slide=True)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
     for fa in bm.faces: fa.smooth=not flat
@@ -108,6 +109,7 @@ def plate(points,mat,th=.012,bv=.002,axis=(0,0,-1),**kw):
 def sp(x,p): return copysign(abs(x)**p,x)
 def loft(rows,mat,bv=.003,n=32,p=.87,warp=None,**kw):
     # Control rows (y, lateral radius, sagittal radius, optional z, x, power).
+    if HD: n*=2
     pts=[]
     for row in rows:
         y,w,d=row[:3]; z=row[3] if len(row)>3 else 0; x=row[4] if len(row)>4 else 0
@@ -126,12 +128,14 @@ def ball(center,r,mat,n=20,h=10):
           for i in range(h+1)],mat,0,n,1)
 
 def cyl(pos,axis,r,l,mat,bv=.001,n=24,ratio=1):
+    if HD and n>=12:n*=2
     o=Vector(pos); d=Vector(axis).normalized()
     u=d.orthogonal().normalized(); v=d.cross(u)
     wrap([[o+d*h*l+u*(r*cos(i*2*pi/n))+v*(r*ratio*sin(i*2*pi/n)) for i in range(n)]
           for h in [-.5,.5]],mat,bv)
 
 def strip(pts,r,mat,n=6):
+    if HD:n*=2
     pts=list(map(Vector,pts)); rings=[]
     for i,o in enumerate(pts):
         d=(pts[min(len(pts)-1,i+1)]-pts[max(i-1,0)]).normalized()
@@ -143,6 +147,7 @@ def strip(pts,r,mat,n=6):
 def mirror(points,s): return [(s*x,y,z) for x,y,z in points]
 def cross(mat,rows,th=.012,bv=.002,fac=.023,curve=0,n=8):
     # A convex plate with a center ridge and two shaped edges.
+    if HD:n*=2
     verts=[]
     for y,x0,x1,z0,z1,*extra in rows:
         dy=extra[0] if extra else 0
@@ -156,6 +161,7 @@ def paired(mat,rows,th=.012,bv=.002,fac=.023,curve=0,n=8):
 
 def guard(rows,mat,side=1,th=.012,bv=.002,n=10,ex=.9):
     # rows: y, width, depth, start/end azimuth in degrees, y slope, z offset, x offset
+    if HD:n*=2
     rings=[]
     for row in rows:
         y,w,d,a,b,*opt=row
@@ -222,11 +228,11 @@ maskgrid([(.343,.127,.156,.051,-.005,-.006),(.326,.159,.194,.07,-.004,-.013),
       (.083,.234,.282,.136,.018,.003),(.037,.23,.280,.119,.037,-.003),
       (.012,.218,.275,.104,.045,-.009),(.006,.213,.273,.101,.043,-.01)],'Champagne')
 # Cranial spline
-cross('Crimson',[(.371,-.090,.090,.048,.048,0,.014),(.344,-.09,.09,.150,.150,0,.015),
+cross('Crimson',[(.374,-.090,.090,.048,.048,0,.014),(.345,-.09,.09,.164,.164,0,.015),
     (.301,-.085,.085,.217,.217,0,.014),(.262,-.082,.082,.245,.245,0,.010),
     (.194,-.073,.073,.269,.269,0,.009),(.164,-.068,.068,.275,.275,0,.007)],
     .009,.002,n=10)
-cross('Candy',[(.373,-.086,.086,.047,.047,0,.015),(.346,-.086,.086,.15,.15,0,.016),
+cross('Candy',[(.378,-.086,.086,.047,.047,0,.015),(.349,-.086,.086,.167,.167,0,.016),
     (.3,-.081,.081,.222,.222,0,.013),(.261,-.078,.078,.249,.249,0,.009),
     (.195,-.069,.069,.273,.273,0,.008),(.169,-.064,.064,.279,.279,0,.006)],.006,.0015)
 maskgrid([(.016,.227,.27,.128,.052,-.012),(-.026,.228,.267,.13,.044,-.005),
@@ -269,7 +275,7 @@ strip([(x,y-.01,z-.003) for x,y,z in lip],.005,'Champagne')
 
 # Neck, collar, thorax. Separate breastplates lock around the heart mount.
 start('Neck',(0,0,0))
-loft([(.265,.153,.156),(.181,.171,.18),(.079,.181,.19),(-.08,.222,.199)],'Carbon')
+loft([(.29,.16,.16),(.181,.181,.18),(.079,.194,.19),(-.08,.237,.205)],'Carbon')
 for i in range(5):
     y=.204-i*.046
     guard([(y,.179,.187,-110,110),(y-.032,.186,.198,-110,110),
@@ -314,7 +320,7 @@ for s in [-1,1]:
         (.463,-.024,.169),(.529,-.09,.116)],s),.025,'Carbon')
     strip(mirror([(.009,-.135,.336),(.104,-.062,.329),(.226,.012,.281),(.327,.035,.228),
         (.463,-.023,.179),(.531,-.086,.118)],s),.014,'Titanium')
-    strip(mirror([(.075,-.077,.331),(.129,-.041,.319),(.221,.012,.284)],s),.006,'Plasma')
+    strip(mirror([(.075,-.077,.331),(.129,-.041,.319),(.221,.012,.284)],s),.006,'Titanium')
     strip(mirror([(.005,-.141,.341),(.089,-.098,.337),(.235,-.014,.299),(.325,.001,.251),
         (.46,-.043,.192)],s),.009,'Bronze')
     # Scapulae and inset back thrusters
@@ -345,41 +351,52 @@ for s,side in [(-1,'L'),(1,'R')]:
         (-.211,.006,.509,.399,.19,.107,.087),(-.276,.009,.512,.413,.212,.092,.096),
         (-.377,.102,.49,.421,.251,.078,.072),(-.465,.141,.464,.401,.269,.091,.056),
         (-.537,.169,.374,.38,.313,.078,.028),(-.555,.18,.211,.371,.363,.008,.003)],'Candy',.018,.004)
-    chestpanel([(-.047,.194,.331,.349,.277,.062,.018),(-.117,.232,.431,.399,.26,.056,.033),
-          (-.2,.322,.503,.405,.232,.069,.025),(-.282,.433,.510,.324,.252,.06,.012),
-          (-.367,.478,.482,.277,.269,.018,.002)],'Champagne',.014,.0025)
+    # V-shaped, chamfered Mark IV breast plate. The narrow struts
+    # below the pectoral carry the paired brushed metal vents.
+    chestpanel([(-.075,.088,.29,.341,.291,.093,.022),
+        (-.115,.09,.395,.376,.245,.065,.048),(-.168,.182,.478,.413,.236,.065,.031),
+        (-.236,.334,.514,.384,.216,.062,.021),(-.299,.463,.51,.296,.246,.03,.005)],
+        'Candy',.019,.004)
     for pts,m,r in [
-        ([(.19,-.045,.347),(.232,-.119,.4),(.322,-.199,.407),(.433,-.283,.325),(.477,-.367,.28)],'Wine',.006),
-        ([(.181,-.57,.365),(.32,-.51,.339),(.426,-.449,.279),(.505,-.37,.226)],'Gap',.009),
-        ([(.19,-.58,.366),(.32,-.529,.341),(.433,-.463,.282),(.503,-.398,.237)],'Champagne',.006),
-        ([(.349,-.11,.346),(.411,-.144,.304),(.45,-.18,.284)],'Arc',.005)]:
+        ([(.066,-.101,.35),(.138,-.123,.401),(.278,-.175,.415),(.355,-.218,.379)],'Wine',.003),
+        ([(.139,-.447,.419),(.193,-.528,.386),(.232,-.531,.374),(.36,-.458,.331),(.502,-.314,.264)],'Gap',.006),
+        ([(.189,-.558,.381),(.242,-.563,.365),(.385,-.471,.321),(.521,-.339,.231)],'Ruby',.009)]:
         strip(mirror(pts,s),r,m)
-    for i in range(3):
-        strip(mirror([(.353+i*.019,-.062-i*.01,.285-.011*i),
-                      (.369+i*.018,-.087-i*.009,.287-.011*i)],s),.004,'Steel')
+    for i in range(2):
+        y=-.486-i*.052
+        for m,r,z in [('Gap',.021,0),('Titanium',.014,.016)]:
+            strip(mirror([(.393,y-.046,.306+z),(.438,y-.012,.278+z),(.473,y+.021,.248+z)],s),r,m,10)
+    for rad,m,dep in [(.031,'Gap',.31),(.025,'Titanium',.316),(.017,'Steel',.32)]:
+        cyl((.343*s,-.079,dep),(s*.39,.24,.88),rad,.01,m,.001,16)
+    strip(mirror([(.333,-.09,.33),(.354,-.072,.314)],s),.003,'Gap')
+    # Clavicle housings cover the gap between deltoids and neck when leaning.
+    chestpanel([(.126,.185,.267,.144,.109,-.031,.01),(.081,.19,.364,.23,.162,-.052,.022),
+        (.046,.215,.478,.261,.112,-.085,.027),(-.011,.229,.494,.288,.15,-.074,.03)],
+        'Crimson',.05,.007)
+    strip(mirror([(.204,.114,.181),(.29,.082,.184),(.407,.012,.162)],s),.011,'Ruby')
 
-# Nested rounded triangular reactor with vents and machined bezel
+# The arc chamber: stepped outer ferrule, bayonet locks, coil, quartz
+# light-guide rings and a perforated center disc.
 start('Reactor',(0,-.337,.421))
-def triangle(size,z,m,h=.012,bv=.002):
-    pts=[(-.98,.46),(-.91,.565),(-.73,.596),(.73,.596),(.91,.565),(.98,.46),
-         (.956,.29),(.784,.003),(.265,-.706),(.11,-.862),(0,-.89),(-.11,-.862),
-         (-.265,-.706),(-.784,.003),(-.956,.29)]
-    plate([(x*size,y*size,z) for x,y in pts],m,h,bv)
-triangle(.22,.012,'Crimson',.082,.009)
-triangle(.196,.023,'Gap',.021,.005)
-triangle(.182,.031,'Titanium',.017,.004)
-triangle(.168,.037,'Bronze',.009)
-triangle(.162,.04,'Steel',.009)
-triangle(.147,.042,'Plasma',.006)
-triangle(.137,.044,'Gap',.005)
-triangle(.124,.046,'Plasma',.006)
-triangle(.112,.05,'Arc',.006)
-for i in range(3):
-    a=2*pi*i/3
-    for j in range(-3,4):
-        x=j*.022; y=.0775
-        def rot(x,y,z): return (x*cos(a)-y*sin(a),x*sin(a)+y*cos(a),z)
-        strip([rot(x,y,.048),rot(x*1.08,y+.011,.048)],.002,'Steel',5)
+def disk(r,z,m,h=.006):
+    cyl((0,0,z),(0,0,1),r,h,m,min(.002,h*.27),64)
+for r,z,m,h in [
+    (.177,-.003,'Crimson',.07),(.166,.031,'Candy',.025),(.153,.043,'Wine',.012),
+    (.143,.047,'Steel',.01),(.136,.051,'Gap',.009),(.124,.054,'Titanium',.008),
+    (.119,.059,'Plasma',.007),(.115,.062,'Steel',.005),(.108,.065,'Arc',.005),
+    (.061,.068,'Plasma',.004),(.056,.070,'Titanium',.004),(.052,.073,'Steel',.004)]:
+    disk(r,z,m,h)
+for i in range(36):
+    a=i*pi/18
+    def polar(r,z):return (r*sin(a),r*cos(a),z)
+    strip([polar(.126,.059),polar(.135,.059)],.002,'Bronze',6)
+    if i%6==0:
+        strip([polar(.146,.052),polar(.17,.041)],.004,'Gap')
+        cyl(polar(.158,.052),(0,0,1),.004,.004,'Titanium',0,8)
+for j in range(-4,5):
+    for k in range(-5,6):
+        x=(k+(j%2)*.5)*.0098;y=.009*j
+        if x*x+y*y<.00217:cyl((x,y,.075),(0,0,1),.00335,.001,'Plasma',0,6)
 
 # Moving abdominal lames
 start('Spine',(0,-.65,0))
@@ -393,7 +410,7 @@ for i in range(5):
         guard([(y-.021,w+.004,d+.006,46,108,.062),(y-.107,w,d,40,105,.076),
                (y-.146,w-.009,d,41,92,.058)],'Candy',s,n=9)
         guard([(y-.063,w+.009,d+.008,35,67,.073),(y-.091,w+.009,d+.008,35,66,.074)],
-              'Champagne' if i in (1,2,3) else 'Steel',s,n=5)
+              'Crimson' if i in (1,2,3) else 'Steel',s,n=5)
     guard([(y,w,d,122,238),(y-.117,w,d,128,232)],'Crimson',n=14)
 for i in reversed(range(4)):
     start('Abs'+str(i),(0,-.65,0))
@@ -401,6 +418,9 @@ for i in reversed(range(4)):
     shaped_bib(y+.067,w,y-.16,w*.79,d-.004,d-.024,mat='Wine')
     shaped_bib(y+.036,w*.96,y-.135,w*.765,d+.009,d-.011,mat='Candy' if i<2 else 'Crimson')
     shaped_bib(y-.133,w*.76,y-.143,w*.74,d-.009,d-.015,mat='Steel',th=.006,bv=.001)
+    plate([(-.037,y-.106,d+.006),(.037,y-.106,d+.006),(.021,y-.15,d+.004),
+           (-.021,y-.15,d+.004)],'Wine',.013,.002)
+    strip([(-.018,y-.146,d+.01),(.018,y-.146,d+.01)],.004,'Bronze')
 start('Pelvis',(0,-1.4,0))
 loft([(.241,.378,.243),(.168,.43,.271),(.044,.447,.267),(-.074,.408,.254),
       (-.212,.252,.21),(-.248,.158,.176)],'Wine',.005)
@@ -411,7 +431,7 @@ for s in [-1,1]:
     guard([(.192,.41,.258,49,138,.018),(.098,.465,.295,27,152,.044),
           (-.046,.459,.288,22,151,.034),(-.116,.417,.272,32,137,.043)],'Candy',s,n=16)
     guard([(.139,.45,.288,45,107,.023),(.05,.481,.305,29,116,.05),
-         (.014,.484,.311,30,98,.075)],'Champagne',s,n=10)
+         (.014,.484,.311,30,98,.075)],'Crimson',s,n=10)
     strip(mirror([(.087,.055,.29),(.181,.077,.291),(.319,.141,.234),(.394,.183,.166)],s),.009,'Gap')
 
 def joint(r):
@@ -442,7 +462,7 @@ for s,side in [(-1,'L'),(1,'R')]:
     start('Shoulder'+side,(sx,0,0))
     ball((0,0,0),(.194,.183,.211),'Wine')
     def delt(x,y,z,a): return (s*(x+.03),y-.046*sin(a)*min(1.,max(0.,(.175-y)*6.)),z)
-    for i,mat in enumerate(['Steel','Crimson','Gap','Champagne']):
+    for i,mat in enumerate(['Steel','Crimson','Gap','Candy']):
         y=-.051-i*.035; r=.209-i*.006
         loft([(y,r,r+.011),(y-.027,r,r+.009),(y-.037,r-.007,r)],mat,.003,n=24,warp=delt)
     loft([(.182,.061,.06),(.164,.117,.114),(.124,.166,.162),(.059,.214,.207),
@@ -456,6 +476,20 @@ for s,side in [(-1,'L'),(1,'R')]:
         a=i*7
         guard([(-.006-.004*i,.244,.244,15+a,19+a,-.004,0,.03),
              (-.041-.004*i,.245,.249,21+a,25+a,-.004,0,.03)],'Plasma' if i==0 else 'Gap',s,n=3,bv=.0008)
+    # Flared layered pauldron, hinge and concentric axle cap.
+    guard([(.164,.121,.129,5,157,0,0,.038),(.118,.189,.177,9,167,-.016,0,.038),
+        (.045,.229,.229,24,154,-.016,0,.038),(-.091,.236,.227,36,146,-.018,0,.04),
+        (-.21,.183,.164,60,118,-.023,0,.071)],'Candy',s,th=.018,bv=.005,n=15)
+    strip(mirror([(.062,.141,.15),(.114,.113,.175),(.206,.037,.167),(.256,-.075,.104)],s),.006,'Wine')
+    for r,z,m in [(.07,.236,'Wine'),(.057,.245,'Carbon'),(.039,.25,'Candy'),(.019,.256,'Titanium')]:
+        cyl((-.038*s,-.085,z),(0,0,1),r,.011,m,.002,24)
+    if HD:
+        for j in range(8):
+            angle=j*pi/4
+            cyl((s*(-.038+.046*sin(angle)),-.085+.046*cos(angle),.254),(0,0,1),.0035,.006,'Titanium',.0004,8)
+        for j in range(2):
+            guard([(.076-.02*j,.205,.216,12,58,.011,0,.039),
+                   (.068-.02*j,.209,.219,12,58,.011,0,.039)],'Wine',s,th=.003,bv=.0007,n=12)
     start('Elbow'+side,(sx,-.74,0))
     joint(.128)
     start('Fore'+side,(sx,-.74,0))
@@ -467,7 +501,7 @@ for s,side in [(-1,'L'),(1,'R')]:
         guard([(-.125,.167,.186,a,b,-.044),(-.236,.178,.188,a+3,b-3,-.042),
                (-.452,.141,.146,a+5,b-5,-.018),(-.576,.121,.123,a+4,b-6,-.025)],m,s)
     guard([(-.065,.173,.174,-32,109,-.068),(-.128,.191,.206,-52,127,-.071),
-        (-.201,.185,.209,-29,114,-.084)],'Champagne',s,n=18)
+        (-.201,.185,.209,-29,114,-.084)],'Candy',s,n=18)
     for i,m in enumerate(['Steel','Candy','Wine','Titanium']):
         y=-.572-.025*i; r=.12-i*.007
         loft([(y,r,r),(y-.022,r,r)],m,.002,n=20,p=.75)
@@ -481,6 +515,8 @@ for s,side in [(-1,'L'),(1,'R')]:
     for i in range(3):
         guard([(-.349-i*.037,.171-.006*i,.18-.008*i,0,23,.028),
                (-.365-i*.037,.166-.006*i,.179-.008*i,0,23,.028)],'Gap',s,n=5,bv=.001)
+    guard([(-.344,.191,.189,32,113,-.049),(-.428,.16,.162,19,137,-.061),
+            (-.611,.131,.131,45,122,.025),(-.67,.15,.134,59,105,-.012)],'Candy',s,th=.018,n=12)
     start('Palm'+side,(sx,-1.41,0))
     loft([(.052,.081,.076),(0,.104,.073),(-.097,.129,.072),(-.187,.121,.061),
         (-.241,.101,.048)],'Crimson',.005,n=20,p=.57)
@@ -493,7 +529,7 @@ for s,side in [(-1,'L'),(1,'R')]:
         cyl((0,-.123,z),(0,0,1),r,.008,m,.0015,24)
     for i in range(4):
         x=(i-1.5)*.056
-        ball((x,-.199,-.056),(.027,.045,.028),'Champagne',12,6)
+        ball((x,-.199,-.056),(.027,.045,.028),'Ruby',12,6)
 
     hip=.237*s
     start('Thigh'+side,(hip,-1.4,0))
@@ -513,6 +549,17 @@ for s,side in [(-1,'L'),(1,'R')]:
     for i in range(3):
         guard([(-.738-i*.063,.195-i*.008,.212-i*.01,16,138,-.12),
                (-.796-i*.063,.184-i*.008,.207-i*.01,9,141,-.13)],'Crimson' if i!=1 else 'Steel',s,n=14)
+    strip(mirror([(.016,-.26,.274),(.022,-.32,.272),(.044,-.47,.243),
+                 (.066,-.572,.215)],s),.006,'Bronze')
+    guard([(-.62,.21,.223,-2,5),(-.775,.196,.21,-12,14),(-.954,.181,.184,-18,22)],
+          'Bronze',s,n=6)
+    guard([(-.638,.211,.226,-1,4),(-.779,.197,.215,-9,12),(-.944,.183,.19,-15,19)],
+          'Champagne',s,n=6)
+    if HD:
+        for j in range(4):
+            cyl((s*(.144-j*.009),-.466-j*.043,.193-j*.004),(.38*s,0,1),.006,.007,'Bronze',.001,10)
+        guard([(-.263,.253,.269,32,36,-.019),(-.537,.223,.244,37,39,-.017),(-.74,.195,.213,41,42,-.012)],
+              'Bronze',s,n=4,th=.006,bv=.001)
     start('Knee'+side,(hip,-2.47,0))
     joint(.152)
     loft([(.203,.061,.05,.113),(.141,.129,.082,.122),(.053,.158,.106,.118),
@@ -527,7 +574,7 @@ for s,side in [(-1,'L'),(1,'R')]:
         guard([(-.045,.151,.182,a+4,b-4,-.049),(-.215,.194,.214,a,b,-.033),
           (-.371,.192,.2,a+1,b-1,-.022),(-.73,.143,.155,a+4,b-4,.017),
           (-.902,.128,.14,a+6,b-7,.017)],m,s,n=10,th=.02,bv=.004)
-    for i,m in enumerate(['Steel','Champagne','Crimson']):
+    for i,m in enumerate(['Steel','Crimson','Crimson']):
         y=-.086-i*.075
         guard([(y,.192+i*.009,.207,21,145,-.015),(y-.067,.208,.216,25,154,-.045)],m,s,n=12)
     guard([(-.18,.195,.225,-23,26),(-.36,.192,.213,-31,33),(-.811,.135,.158,-22,24),
@@ -541,7 +588,7 @@ for s,side in [(-1,'L'),(1,'R')]:
     loft([(-.169,.158,.329,.155),(-.202,.16,.331,.155),(-.239,.156,.325,.155)],'Carbon',.005,n=24,p=.54)
     for i in range(3):
         loft([(-.004-i*.037,.11+i*.013,.121,.089+i*.08),(-.057-i*.038,.14+i*.006,.151,.076+i*.08)],
-             ['Crimson','Champagne','Candy'][i],.004,n=20,p=.68)
+             ['Crimson','Candy','Candy'][i],.004,n=20,p=.68)
     for r,m in [(.098,'Steel'),(.084,'Plasma'),(.063,'Arc')]:
         cyl((0,-.245-.02*(.1-r),.264),(0,1,0),r,.008,m,.001,20)
 
@@ -565,8 +612,17 @@ bpy.context.scene.unit_settings.scale_length=.405
 bpy.context.scene.world=bpy.data.worlds.new('Studio')
 bpy.context.scene.world.color=(.22,.22,.22)
 root=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-bpy.ops.wm.save_as_mainfile(filepath=os.path.join(root,'Avenboom.blend'),compress=True)
-bpy.ops.export_scene.gltf(filepath=os.path.join(root,'public','suit.glb'),export_apply=True,
+if HD: bpy.ops.wm.save_as_mainfile(filepath=os.path.join(root,'Avenboom.blend'),compress=True)
+# Keep the editable source at full resolution. Simplify subpixel bevels
+# before baking the web model, especially those on the repeated phalanges.
+for name,obs in groups.items():
+    if HD:break
+    if name in ('Visor','Cowl','Reactor','PectoralL','PectoralR'):continue
+    obj=obs[0]
+    dec=obj.modifiers.new('Web detail','DECIMATE')
+    dec.ratio=.31 if name=='Digit' else .51
+    obj.modifiers.move(1,0)
+bpy.ops.export_scene.gltf(filepath=os.path.join(root,'public','mark-iv-hd.glb' if HD else 'mark-iv.glb'),export_apply=True,
     export_format='GLB',export_yup=True,export_animations=False,export_texcoords=False,
     export_cameras=False,export_lights=False,export_extras=False)
-print('Pivots',len(groups),'Triangles',sum(len(f.vertices)-2 for obs in groups.values() for f in obs[0].data.polygons))
+print('Pivots',len(groups),'Source triangles',sum(len(f.vertices)-2 for obs in groups.values() for f in obs[0].data.polygons))

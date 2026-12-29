@@ -48,14 +48,13 @@ async function run(id:number){
   notice.hidden=true
   document.body.classList.add('live')
   try{
-    const [{Tracking},{solve}]=await Promise.all([import('./track'),import('./rig')])
+    const [{Tracking},{solve},{bodyOutline}]=await Promise.all([import('./track'),import('./rig'),import('./outline')])
     if(id!==sequence)return
-    tracking=new Tracking(video,(data,input)=>{
-      if(id!==sequence||!stage||!video.videoWidth){input?.close();return}
-      const w=input?.width??video.videoWidth,h=input?.height??video.videoHeight
+    tracking=new Tracking(video,data=>{
+      if(id!==sequence||!stage||!video.videoWidth)return
+      const w=video.videoWidth,h=video.videoHeight
       const frame=solve(data,w/h)
-      if(frame)stage.layer.update(video,data.matte,input)
-      else input?.close()
+      if(frame)stage.layer.update(video,data.matte??bodyOutline(frame,w/h))
       stage.receive(frame,data.t)
     },()=>onFailure('Tracking unavailable'))
   }catch(e){onFailure(e)}
@@ -107,7 +106,7 @@ window.addEventListener('pointerdown',event=>{
   stage?.hit(event.clientX,event.clientY)
 })
 window.addEventListener('pointermove',event=>{
-  if(event.buttons&&event.isPrimary)stage?.hit(event.clientX,event.clientY)
+  if(event.buttons&&event.isPrimary)stage?.move(event.clientX,event.clientY)
 })
 for(const event of ['pointerup','pointercancel','blur'])window.addEventListener(event,()=>stage?.release())
 canvas.addEventListener('webglcontextlost',event=>{event.preventDefault();onFailure('Context lost')})

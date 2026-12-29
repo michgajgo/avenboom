@@ -1,10 +1,11 @@
 import * as T from 'three'
+import {HDRLoader} from 'three/examples/jsm/loaders/HDRLoader.js'
 
 // Base coat (sRGB), micro-roughness and clear-coat response.
 export const finishes: Record<string,number[]> = {
-  Candy:[.59,.027,.046,.18,.93], Crimson:[.52,.026,.049,.23,.82],
+  Candy:[.555,.032,.062,.18,.93], Crimson:[.454,.024,.049,.23,.82],
   Ruby:[.68,.044,.051,.18,.97], Wine:[.32,.026,.048,.29,.7],
-  Champagne:[.89,.64,.35,.31,.78], Bronze:[.65,.36,.13,.34,.59],
+  Champagne:[.82,.653,.422,.31,.78], Bronze:[.65,.36,.13,.34,.59],
   Titanium:[.65,.67,.71,.25,.68], Steel:[.29,.32,.36,.33,.53],
   Carbon:[.095,.10,.123,.54,.29], Gap:[.027,.029,.04,.67,.08],
   Arc:[.88,1,1,-1,0], Plasma:[.29,.85,1,-1,0],
@@ -12,13 +13,23 @@ export const finishes: Record<string,number[]> = {
 
 const vertexShader = /*glsl*/`
   attribute vec3 pigment;
+  attribute float activation;
   attribute vec2 finish;
   varying vec3 n, paint, p, local;
   varying vec2 layer;
+  varying float onset;
   void main(){
-    n = normalMatrix * normal;
+    onset=activation;
+    vec3 norm=normal;
+    vec4 vertex=vec4(position,1.);
+    #ifdef USE_INSTANCING
+      mat3 im=mat3(instanceMatrix);
+      norm=im*(norm/vec3(dot(im[0],im[0]),dot(im[1],im[1]),dot(im[2],im[2])));
+      vertex=instanceMatrix*vertex;
+    #endif
+    n = normalMatrix * norm;
     paint = pigment; layer = finish; local = position;
-    vec4 view = modelViewMatrix * vec4(position,1.);
+    vec4 view = modelViewMatrix * vertex;
     p = view.xyz;
     gl_Position = projectionMatrix * view;
   }
@@ -27,10 +38,12 @@ const vertexShader = /*glsl*/`
 const fragmentShader = /*glsl*/`
   varying vec3 n, paint, p, local;
   varying vec2 layer;
+  varying float onset;
   uniform vec3 room;
-  uniform float direction, live, power, open;
+  uniform float direction, live, power, open, economy;
   uniform vec2 beamPos[2];
-  uniform sampler2D mirror;
+  uniform sampler2D mirror, studio, scratches, metalMap;
+  uniform float deployment, detailed;
   uniform float beamStrength[2];
   float hash(vec2 p){
     vec3 p3=fract(p.xyx*vec3(.11369,.13787,.16274));
@@ -48,19 +61,45 @@ const fragmentShader = /*glsl*/`
   }
   void main(){
     #ifdef OPEN_COWL
-    if(open>.5 && length(vec2(local.x/.208,(local.y-.014)/.262))<1.) discard;
+    if(open>.5 && length(vec2(local.x/.216,(local.y-.018)/.279))<1.) discard;
     #endif
+    vec3 seam=vec3(0.);
+    if(onset>=0.&&deployment<13.88){
+      vec3 cell=floor(local*vec3(86.,125.,79.));
+      float edge=deployment-onset+.082*(hash(cell.xy+cell.z*.127)-.5);
+      if(edge<0.)discard;
+      seam=vec3(.37,.81,1.)*(1.-smoothstep(.0,.105,edge));
+    }
     if(layer.x<0.) {
-      gl_FragColor=vec4(mix(vec3(.025,.03,.046),paint,power),1.);
+      gl_FragColor=vec4(mix(vec3(.025,.03,.046),paint,power)+seam,1.);
       return;
     }
     vec3 N=normalize(n);
     vec3 V=normalize(vec3(-p.xy*.115,1.));
+    vec3 metal=vec3(1.,.5,1.);
+    if(detailed>.5&&economy<.5){
+      vec2 st=local.xy*.81+local.z*vec2(.21,.36);
+      metal=texture2D(metalMap,st).rgb;
+      vec3 scratch=texture2D(scratches,st).rgb*2.-1.;
+      N=normalize(N+vec3(scratch.xy*.078,0.));
+    }
     vec3 R=reflect(-V,N);
     float nv=clamp(dot(N,V),0.,1.);
     float f=pow(1.-nv,3.6);
-    float rough=layer.x;
-    float coat=layer.y;
+    float rough=clamp(layer.x+(metal.g-.5)*.14,.09,.83);
+    float coat=layer.y*(.91+.09*metal.b);
+    if(economy>.5){
+      vec3 sky=texture2D(mirror,vec2(.5-.43*R.x,.5+.42*R.y),2.).rgb;
+      vec3 l=normalize(vec3(-.54+.23*direction,.78,.68));
+      float d=.32+.52*max(.0,dot(N,l))+.23*max(0.,N.x);
+      vec3 paintLight=paint*(d+.33*smoothstep(.08,.62,R.y)+sky*.31*live);
+      float spec=pow(max(0.,dot(R,l)),42.);
+      spec+=.47*smoothstep(.77,.92,abs(R.x));
+      spec+=.39*card(R,vec3(.87,.3,.47),vec2(.056,.63),.075);
+      spec+=.49*card(R,vec3(-.9,.32,.39),vec2(.13,.55),.085);
+      gl_FragColor=vec4(seam+paintLight+vec3(.08,.14,.21)*f+coat*spec*(.42+.49*paint),1.);
+      return;
+    }
     float grain=hash(floor((local.xy+local.zz*.4)*1340.))-.5;
     float brush=hash(floor(vec2(local.x*24.,local.y*1100.+local.z*690.)))-.5;
     float brushed=step(.25,paint.g);
@@ -77,7 +116,7 @@ const fragmentShader = /*glsl*/`
     // with surface roughness so no high-frequency camera grain is reflected.
     vec3 cam=texture2D(mirror,uv,rough*4.5).rgb;
     // Avoid repeating a reflection of the subject on every individual plate.
-    cam=mix(cam,room*.73,1.-smoothstep(.11,.37,abs(uv.x-.5)));
+    cam=mix(cam,room*.53,1.-smoothstep(.11,.37,abs(uv.x-.5)));
     vec3 refl=mix(vec3(.2,.24,.31),cam,live);
     vec3 diff=paint*(.21+.44*max(0.,light)+.19*max(0.,fill)+.08*N.y);
     diff+=paint*.38*(smoothstep(-.1,.6,R.y)-.27);
@@ -104,13 +143,19 @@ const fragmentShader = /*glsl*/`
     env+=white*1.4*pow(max(0.,dot(R,key)),mix(120.,20.,rough));
     env+=vec3(.89,.77,.63)*.67*pow(max(0.,dot(R,L)),74.);
     env+=vec3(.29,.38,.51)*f;
+    if(detailed>.5){
+      vec2 sphere=vec2(.5+atan(R.z,R.x)*.159155,.5+asin(clamp(R.y,-1.,1.))*.31831);
+      vec3 radiance=textureLod(studio,sphere,rough*8.).rgb;
+      env=.85*env+.78*radiance/(.73+radiance);
+      diff*=.78+.22*metal.r;
+    }
     vec3 specTint=mix(vec3(.56)+paint*.28,paint*.71+.18,brushed*.86);
     vec3 color=diff+specTint*env*coat*.76;
     float radial=clamp(dot(N,vec3(-.3,.4,.91)),0.,1.);
     color*=.67+.33*radial+.11*smoothstep(.18,.23,R.y);
     color=pow(max(color,vec3(0.)),vec3(1.08));
     color+=.095*vec3(.3,.45,.62)*coat*(1.-radial);
-    color+=.17*paint*(1.-brushed)*clamp(N.z,0.,1.);
+    color+=.15*paint*(1.-brushed)*clamp(N.z,0.,1.);
     color+=.09*paint*brushed;
     color=color/(1.+max(vec3(0.),color-.84)*.65);
     color*=.91+.09*nv;
@@ -120,8 +165,12 @@ const fragmentShader = /*glsl*/`
       float d=length(p.xy-beamPos[i]);
       color+=vec3(.14,.57,1.)*beamStrength[i]*coat/(1.+26.*d*d);
     }
-    color*=exposure*.957;
-    gl_FragColor=vec4(color,1.);
+    float lumC=dot(color,vec3(.268,.615,.117));
+    color=mix(color,vec3(lumC),.08);
+    color*=exposure*.946;
+    color+=vec3(.49,.6,.75)*pow(max(0.,dot(R,normalize(vec3(.4,.128,.84)))),160.)*coat;
+    color+=white*card(R,vec3(-.83,.21,.05),vec2(.032,.472),m*.45)*.69*coat;
+    gl_FragColor=vec4(color+seam,1.);
   }
 `
 
@@ -132,13 +181,30 @@ export function makePaint(){
   const ctx=surface.getContext('2d',{willReadFrequently:true})!
   const texture=new T.CanvasTexture(surface)
   const uniforms={
+    deployment:{value:-1},detailed:{value:0},
+    studio:{value:null as T.Texture|null},scratches:{value:null as T.Texture|null},metalMap:{value:null as T.Texture|null},
     room:{value:new T.Vector3(.5,.48,.45)},
     live:{value:0}, direction:{value:0}, mirror:{value:texture},
-    power:{value:1},open:{value:0},
+    economy:{value:0},power:{value:1},open:{value:0},
     beamPos:{value:[new T.Vector2(),new T.Vector2()]},
     beamStrength:{value:[0,0]},
   }
   const material=new T.ShaderMaterial({uniforms,vertexShader,fragmentShader})
+  const loader=new T.TextureLoader()
+  void Promise.all([new HDRLoader().loadAsync('./surface/studio.hdr'),loader.loadAsync('./surface/normal.jpg'),loader.loadAsync('./surface/arm.jpg')])
+    .then(([hdr,normal,metal])=>{
+      for(const map of [hdr,normal,metal]){
+        map.wrapS=T.RepeatWrapping
+        if(map!==hdr)map.wrapT=T.RepeatWrapping
+        map.generateMipmaps=true
+        map.minFilter=T.LinearMipmapLinearFilter
+        map.needsUpdate=true
+      }
+      uniforms.studio.value=hdr
+      uniforms.scratches.value=normal
+      uniforms.metalMap.value=metal
+      uniforms.detailed.value=1
+    }).catch(()=>console.warn('Using camera probe only'))
   let last=0
   function probe(input:HTMLVideoElement|null, t:number) {
     if(!input) { uniforms.live.value=0;return }

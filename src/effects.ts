@@ -60,30 +60,9 @@ export class Effects {
   private last=[0,0]
   private burstOrigin=[vec(),vec()]
   private burstAim=[vec(),vec()]
-  private dock=new T.Group()
-  private arms:T.Mesh[][]=[]
   private rnd=Array.from({length:38},(_,i)=>[Math.sin(i*33.7),Math.cos(i*44.4),i/38])
   constructor(private suit:Suit){
-    suit.root.add(...this.beams,this.dock)
-    const steel=new T.MeshStandardMaterial({color:0x363c46,metalness:.56,roughness:.35})
-    const black=new T.MeshStandardMaterial({color:0x14171e,metalness:.31,roughness:.54})
-    const rim=new T.MeshStandardMaterial({color:0x949dab,metalness:.62,roughness:.25})
-    const amber=new T.MeshBasicMaterial({color:0xffc374})
-    const barrel=new T.CylinderGeometry(.5,.5,1,14)
-    const hub=new T.CylinderGeometry(.5,.5,1,24)
-    // Paired retractable manipulators carry the shoulder shells to the wearer.
-    for(let j=0;j<2;j++){
-      const meshes:T.Mesh[]=[]
-      for(let i=0;i<17;i++){
-        const m=new T.Mesh(i<9?barrel:hub,[black,steel,rim,black,rim,steel,black,rim,amber,black,steel,black,rim,black,steel,rim,black][i])
-        meshes.push(m)
-        this.dock.add(m)
-      }
-      this.arms.push(meshes)
-    }
-    const k=new T.DirectionalLight(0xffedd7,3.1)
-    k.position.set(-2,4,4)
-    this.dock.add(k,new T.HemisphereLight(0xe0f5ff,0xffccc5,2.1))
+    suit.root.add(...this.beams)
   }
   private shine(name:string,p:T.Vector3,w:number,h:number,color:number,intensity:number,screen=false){
     let s=this.flares[name]
@@ -103,72 +82,29 @@ export class Effects {
     s.scale.set(w,h,1)
     s.material.opacity=intensity
   }
-  private mechanics(age:number){
-    this.dock.visible=age>.45&&age<2.28
-    if(!this.dock.visible)return
-    const retraction=smooth(age,1.48,2.25)
-    for(const [j,side] of sides.entries()){
-      const s=j*2-1
-      const shell=this.suit.parts['Shoulder'+side]
-      const dock=shell.position.clone().add(vec(.19*s,.06,.02))
-      const home=vec(s*3.8,1.62,-1)
-      const p=dock.lerp(home,retraction)
-      const wrist=p.clone().add(vec(.168*s,.185,.013))
-      const joint=p.clone().add(vec(s*.68,.53-.22*smooth(age,.63,1.37),-.237))
-      const fixed=vec(s*3.7,-1.52,-1.75)
-      const arm=this.arms[j]
-      function link(i:number,a:T.Vector3,b:T.Vector3,r:number){
-        const m=arm[i],d=b.clone().sub(a)
-        m.position.copy(a).lerp(b,.5)
-        m.scale.set(r,d.length(),r)
-        m.quaternion.setFromUnitVectors(vec(0,1),d.normalize())
-      }
-      link(0,fixed,joint,.154)
-      link(1,joint,wrist,.127)
-      link(2,joint.clone().lerp(wrist,.38),wrist,.076)
-      const shift=vec(0,.081,.035)
-      link(3,joint.clone().add(shift),wrist.clone().add(shift),.036)
-      link(4,joint.clone().sub(shift),wrist.clone().sub(shift),.031)
-      link(5,wrist,p,.102)
-      link(6,p.clone().add(vec(0,-.025,0)),p.clone().add(vec(-s*.046,.039,0)),.15)
-      link(7,joint.clone().lerp(fixed,.073),joint,.188)
-      link(8,wrist.clone().lerp(p,.63),wrist.clone().lerp(p,.69),.105)
-      for(const [index,center] of [joint,wrist].entries()){
-        const size=index?.86:1.22
-        for(let k=0;k<4;k++){
-          const m=arm[9+index*4+k]
-          m.position.copy(center).add(vec(0,0,k*.029*size))
-          m.rotation.x=Math.PI/2
-          const d=[.238,.192,.157,.102][k]*size
-          m.scale.set(d,.128*size,d)
-        }
-      }
-    }
-  }
   reset(){
     this.triggers.forEach(t=>t.reset())
     this.previous=['off','off']
   }
   render(frame:Frame,t:number,age:number,pointer:T.Vector3|null,reach:number){
     for(const v of Object.values(this.flares))v.visible=false
-    this.mechanics(age)
     const p=this.suit.parts
     const time=t/1000
     const spot=(part:Part,offset:T.Vector3)=>offset.multiply(part.scale).applyQuaternion(part.quaternion).add(part.position)
     const reactor=p.Reactor
     const front=vec(0,0,1).applyQuaternion(reactor.quaternion).z
     if(reactor.visible&&front>0){
-      const c=spot(reactor,vec(0,0,.065))
-      const k=(.71+.055*Math.sin(time*3.75)+.4*Math.exp(-(((age-.63)*7)**2)))*front
-      this.shine('arc',c,.72,.64,0x39c3ff,k)
-      this.shine('arcBloom',c,1.16,.053,0x9beaff,k*.46)
+      const c=spot(reactor,vec(0,0,.087))
+      const k=(age<0?.68:.8)*(.97+.055*Math.sin(time*3.75)+.4*Math.exp(-(((age-.63)*7)**2)))*front
+      this.shine('arc',c,.68*reactor.scale.x,.62*reactor.scale.x,0x39c3ff,k)
+      this.shine('arcBloom',c,1.18*reactor.scale.x,.053,0x9beaff,k*.46)
     }
     for(const [i,side] of sides.entries()){
       const s=2*i-1
       const eye=spot(p.Visor,vec(.127*s,-.002,.291))
-      const eyes=smooth(age,2.83,2.98)
+      const eyes=smooth(age,13.48,13.74)
       const headOn=vec(0,0,1).applyQuaternion(p.Visor.quaternion).z
-      const k=eyes*clamp(headOn,0,1)*(.64+.32*Math.exp(-(((age-3)*5)**2)))
+      const k=eyes*clamp(headOn,0,1)*(.64+.32*Math.exp(-(((age-13.74)*5)**2)))
       const size=p.Visor.scale.x
       this.shine('eye'+side,eye,.46*size,.21*size,0x51caff,k)
       this.shine('streak'+side,eye,.74*size,.022*size,0x81dfff,k*.65)
@@ -182,7 +118,7 @@ export class Effects {
       const uni=this.suit.paint.uniforms
       uni.beamStrength.value[i]=0
       const touch=pointer&&(pointer.x>=0?1:0)===i
-      const mode=age<1.62?'off':touch?'beam':this.triggers[i].update(frame.mode[side],t)
+      const mode=age<13.65||frame.pressing?'off':touch?'beam':this.triggers[i].update(frame.mode[side],t)
       if(mode!==this.previous[i]){this.started[i]=t;this.previous[i]=mode;this.last[i]=-1}
       if(mode==='off')continue
       const burst=mode==='burst'
