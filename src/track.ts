@@ -26,7 +26,7 @@ export class Tracking {
         if(data.ready){clearTimeout(this.startup);this.ready=true;return}
         this.busy=false
         clearTimeout(this.timer)
-        try{this.found(data.result)}finally{data.result.snapshot?.close()}
+        this.found(data.result)
       }
       this.worker.onerror=e=>{e.preventDefault();void this.fallback(e.message)}
       this.worker.postMessage({base:this.base})
@@ -59,7 +59,7 @@ export class Tracking {
     this.local?.close()
     this.stopWorker()
   }
-  step(t:number,capture:boolean){
+  step(t:number,locked:number){
     const v=this.video
     if(this.stopped||!this.ready||this.busy||v.readyState<2||v.currentTime===this.lastFrame||t-this.lastTime<31)return
     this.lastFrame=v.currentTime
@@ -70,10 +70,10 @@ export class Tracking {
       this.timer=window.setTimeout(()=>void this.fallback('Vision timed out'),7000)
       createImageBitmap(v).then(input=>{
         if(worker!==this.worker){input.close();return}
-        worker.postMessage({input,t,capture},[input])
+        worker.postMessage({input,t,locked},[input])
       }).catch(e=>void this.fallback(e))
     }else if(this.local){
-      try{this.found(this.local.detect(v,t))}
+      try{this.found(this.local.detect(v,t,locked))}
       catch(e){this.ready=false;console.error(e);this.failed()}
     }
   }

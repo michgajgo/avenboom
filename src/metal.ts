@@ -1,4 +1,5 @@
 import * as T from 'three'
+import type {Layer} from './matte'
 import {HDRLoader} from 'three/examples/jsm/loaders/HDRLoader.js'
 
 // Base coat (sRGB), micro-roughness and clear-coat response.
@@ -33,7 +34,10 @@ const vertexShader = /*glsl*/`
     if(onset>=0. && deployment<8.1){
       float d=deployment-onset;
       // Expand the metal along the bone without separating joint ends.
-      vertex.xz*=.965+.035*smoothstep(-.36,.075,d);
+      float latch=smoothstep(-.34,.13,d);
+      float swell=sin(latch*3.14159265);
+      vertex.xyz+=norm*(.022*swell-.019*(1.-latch));
+      vertex.xz*=.974+.026*latch;
     }
     #ifdef ATLAS
       int id=int(panel);
@@ -96,6 +100,9 @@ const fragmentShader = /*glsl*/`
       float r=hash(cell);
       float trail=sin(plane.x*93.+local.z*18.+sin(plane.y*39.)*1.42);
       float edge=deployment-onset+.16*(r-.5)+.068*trail;
+      // Reveal the live wearer ahead of the advancing edge. Only the
+      // narrow moving band carries the dark, interlocking underlayer.
+      if(edge<-.27-.086*r)discard;
       if(edge<0.){
         vec3 normalDir=normalize(n);
         float rim=pow(1.-abs(normalDir.z),2.);
@@ -185,7 +192,7 @@ const fragmentShader = /*glsl*/`
     float lum=dot(room,vec3(.28,.57,.15));
     float exposure=mix(1.,clamp(.60+lum*.85,.62,1.23),live);
     vec2 uv=vec2(.50-.45*R.x,.5+.47*R.y);
-    // Sample only the empty background plate for room reflections.
+    // Use the reconstructed room, with people excluded, for reflections.
     vec3 cam=texture2D(mirror,uv,rough*4.5).rgb;
     vec3 refl=mix(vec3(.2,.24,.31),cam,live);
     vec3 diff=paint*(.21+.44*max(0.,light)+.19*max(0.,fill)+.08*N.y);
@@ -268,11 +275,17 @@ export function makePaint(){
         uniforms.detailed.value=1
       }).catch(()=>console.warn('Using camera probe only'))
   }
-  function probe(input:HTMLCanvasElement|null) {
+  const probePixels=ctx.createImageData(surface.width,surface.height)
+  function probe(input:Layer|null) {
     if(!input) { uniforms.live.value=0;return }
     const {width:w,height:h}=surface
-    ctx.drawImage(input,0,0,w,h)
-    const rgb=ctx.getImageData(0,0,w,h).data
+    const rgb=probePixels.data
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      const i=4*(y*w+x)
+      const j=4*(Math.floor(y*input.height/h)*input.width+Math.floor(x*input.width/w))
+      rgb[i]=input.clean[j];rgb[i+1]=input.clean[j+1];rgb[i+2]=input.clean[j+2];rgb[i+3]=255
+    }
+    ctx.putImageData(probePixels,0,0)
     let r=0,g=0,b=0,weight=0,dir=0
     for(let j=0;j<h;j+=3) for(let i=0;i<w;i+=3) {
       const x=i/w-.5,y=j/h-.5

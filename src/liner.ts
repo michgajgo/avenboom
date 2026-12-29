@@ -44,6 +44,7 @@ export class Liner {
     }
     const upper=smooth(age,3.52,4.56)
     const lower=smooth(age,5.25,6.41)
+    const fingers=smooth(age,5.21,5.69)
     const c=p.Chest.position,waist=p.Pelvis.position
     for(const s of sides){
       const a=p['Upper'+s].position,b=p['Fore'+s].position,h=p['Palm'+s].position
@@ -61,13 +62,13 @@ export class Liner {
       for(let i=0;i<15;i++){
         const digit=p['Finger'+s+i]
         const tip=vec(0,-.084*digit.scale.y).applyQuaternion(digit.quaternion).add(digit.position)
-        span(digit.position,tip,i<3?.028:i>=12?.021:.026)
+        span(digit.position,tip,fingers*(i<3?.028:i>=12?.021:.026))
       }
     }
     span(c.clone().lerp(waist,.24),waist.clone().lerp(c,.12),.303*smooth(age,2.82,3.24),.205)
     const collar=vec(0,.18,0).applyQuaternion(p.Neck.quaternion)
     const skull=vec(0,-.055,-.065).applyQuaternion(p.Cowl.quaternion).add(p.Cowl.position)
-    span(collar,skull,.155,.177)
+    span(collar,skull,.155*smooth(age,5.81,6.38),.177)
     g.instanceMatrix.needsUpdate=true
   }
 }

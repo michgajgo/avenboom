@@ -1,6 +1,5 @@
 import type {Stage} from './stage'
 import type {Tracking} from './track'
-import {Backdrop} from './backdrop'
 
 const video=document.querySelector<HTMLVideoElement>('#camera')!
 const canvas=document.querySelector<HTMLCanvasElement>('#fx')!
@@ -11,17 +10,9 @@ let tracking:Tracking|undefined
 let stream:MediaStream|undefined
 let live=false,paused=false,failed=false
 let sequence=0
-const room=document.querySelector<HTMLElement>('#room')!
-const plate=document.querySelector<HTMLButtonElement>('#plate')!
 const exit=document.querySelector<HTMLButtonElement>('#exit')!
-const photo=document.querySelector<HTMLCanvasElement>('#background')!
-const backdrop=new Backdrop(plate,document.querySelector<HTMLElement>('#hint')!,photo)
 let lastPresence=-Infinity
 let haveBody=false
-plate.onclick=()=>{
-  backdrop.toggle(performance.now())
-  stage?.allowWear(backdrop.ready)
-}
 exit.onclick=()=>stage?.endWear()
 function alertOnly(message:string,action:()=>void){
   notice.textContent=message
@@ -38,7 +29,6 @@ function stop(){
   tracking?.stop()
   tracking=undefined
   stage?.reset()
-  backdrop.reset()
   stream?.getTracks().forEach(track=>track.stop())
   stream=undefined
   video.srcObject=null
@@ -67,18 +57,16 @@ async function run(id:number){
     const [{Tracking},{solve}]=await Promise.all([import('./track'),import('./rig')])
     if(id!==sequence)return
     tracking=new Tracking(video,data=>{
-      if(id!==sequence||!stage||!video.videoWidth)return
+      if(id!==sequence||!stage||!video.videoWidth){
+        if(data.snapshot&&'close' in data.snapshot)data.snapshot.close()
+        return
+      }
       const w=video.videoWidth,h=video.videoHeight
       const frame=solve(data,w/h)
-      const nobody=!data.pose.length&&!data.face.length&&!data.hands.length
-      if(frame)lastPresence=performance.now()
-      haveBody=!!frame
-      if(!backdrop.ready&&data.checked&&(!nobody||data.snapshot||!data.worker)){
-        backdrop.see(data.snapshot??video,nobody,data.t)
-        if(backdrop.ready)stage.setRoom(photo)
-      }
-      stage.allowWear(backdrop.ready)
-      stage.receive(frame,data.t)
+      const now=performance.now()
+      haveBody=!!frame&&(!stage.locked||stage.locked===data.id)
+      if(haveBody)lastPresence=now
+      stage.receive(frame,data.t,now,data,w/h)
     },()=>onFailure('Tracking unavailable'))
   }catch(e){onFailure(e)}
 }
@@ -116,12 +104,11 @@ import('./stage').then(({Stage})=>Stage.create(canvas)).then(created=>{
   stage=created
   function render(t:number){
     if(!paused&&!document.hidden){
-      if(live)tracking?.step(t,!backdrop.ready)
+      if(live)tracking?.step(t,created.locked)
       const suited=live&&created.worn
       const lost=!haveBody&&t-lastPresence>1100
       document.body.classList.toggle('suited',suited)
       document.body.classList.toggle('lost',lost)
-      room.hidden=suited||backdrop.ready&&!lost
       if(live||!notice.hidden)created.draw(t,live?video:null)
     }
     requestAnimationFrame(render)
@@ -130,7 +117,7 @@ import('./stage').then(({Stage})=>Stage.create(canvas)).then(created=>{
 }).catch(onFailure)
 
 window.addEventListener('pointerdown',event=>{
-  if(event.target===notice||(event.target as HTMLElement).closest?.('#more,#room,#exit')||!event.isPrimary)return
+  if(event.target===notice||(event.target as HTMLElement).closest?.('#more,#exit')||!event.isPrimary)return
   const time=event.timeStamp
   stage?.hit(event.clientX,event.clientY,time>0&&time<1e12?time:performance.now())
 })

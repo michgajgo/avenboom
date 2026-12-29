@@ -1,5 +1,7 @@
 import * as T from 'three'
 import {Frame,studio} from './rig'
+import {Composite} from './composite'
+import type {Finding} from './vision'
 import {Effects} from './effects'
 import {loadSuit,smooth,vec,type Suit} from './suit'
 
@@ -25,7 +27,9 @@ export class Stage {
   private beacon?:T.Vector3
   private pointer?:T.Vector2
   private size=vec()
-  private canWear=false
+  private subject=0
+  private composite=new Composite(this.scene)
+  private lastProbe=-Infinity
   private lastDraw=0
   private quality=1
   private cost=0
@@ -64,7 +68,7 @@ export class Stage {
     if(hub&&(Math.hypot(hub.x-x,hub.y-y)<=hub.z||repeat)){
       this.tapAnchor=vec(x,y,time)
       this.pressed=true
-      if(this.canWear)this.sequence.tap(time)
+      this.sequence.tap(time)
       return
     }
     this.pointer=new T.Vector2(x/innerWidth,y/innerHeight)
@@ -73,13 +77,7 @@ export class Stage {
     this.pointer?.set(x/innerWidth,y/innerHeight)
   }
   get worn(){return this.sequence.at(performance.now())>=0}
-  setRoom(photo:HTMLCanvasElement){
-    this.suit.paint.probe(photo)
-  }
-  allowWear(on:boolean){
-    if(this.canWear&&!on)this.endWear()
-    this.canWear=on
-  }
+  get locked(){return this.worn?this.subject:0}
   endWear(){
     this.sequence=new Sequence()
     this.tapAnchor=undefined
@@ -92,14 +90,28 @@ export class Stage {
     this.frame=undefined
     this.target=undefined
     this.beacon=undefined
-    this.canWear=false
+    this.subject=0
+    this.lastProbe=-Infinity
+    this.composite.clear()
     this.missing=false
     this.suit.paint.probe(null)
     this.endWear()
     this.renderer.clear()
   }
-  receive(f:Frame|null,t:number,now=performance.now()){
-    if(!f){this.missing=true;return}
+  receive(f:Frame|null,t:number,now=performance.now(),data?:Finding,aspect=1){
+    if(!f||data&&this.locked&&this.subject!==data.id){
+      if(data?.snapshot&&'close' in data.snapshot)data.snapshot.close()
+      this.missing=true
+      return
+    }
+    if(data?.layer&&data.snapshot){
+      this.composite.accept(data.snapshot,data.layer,aspect)
+      if(now-this.lastProbe>470){
+        this.suit.paint.probe(data.layer)
+        this.lastProbe=now
+      }
+      if(data.id!==this.subject){this.frame=undefined;this.subject=data.id}
+    }
     if(!this.frame||(this.sequence.at(now)<0&&now-this.seen>(this.missing?2600:7000))){
       this.frame=f.copy()
       this.sequence=new Sequence()
@@ -110,7 +122,7 @@ export class Stage {
       setTimeout(()=>this.suit.enhance(),200)
     }
     this.target=f
-    if(this.canWear)this.sequence.contact(f.pressing,t,f.pressDepth)
+    this.sequence.contact(f.pressing,t,f.pressDepth)
     this.missing=false
     this.seen=now
   }
@@ -161,8 +173,9 @@ export class Stage {
     this.resize()
     if(video&&this.target&&this.frame)this.frame.follow(this.target,dt)
     const f=video?this.frame:studio(t/1000,.21+.125*Math.sin(t*.00045))
-    // Keep the clean room on screen when tracking is lost.
-    if(!f||video&&(!video.videoWidth||t-this.seen>(this.missing?1150:7000))){
+    // Bridge a short dropout, then reveal the live room without moving
+    // the suit to a different person.
+    if(!f||video&&(!video.videoWidth||t-this.seen>(this.missing?740:4200))){
       this.beacon=undefined
       this.renderer.clear()
       this.effects.reset()
@@ -171,11 +184,7 @@ export class Stage {
     }
     const {width,height}=this.fit(f,video)
     const age=video?this.sequence.at(t):SEALED
-    if(age<0&&video&&!this.canWear){
-      this.beacon=undefined
-      this.renderer.clear()
-      return
-    }
+    this.composite.show(video?age:-1)
     for(const [name,bone] of Object.entries(f.bones)){
       const p=this.suit.parts[name]
       p.visible=age>=0
@@ -183,7 +192,22 @@ export class Stage {
       p.quaternion.copy(bone.q)
       p.scale.copy(bone.scale)
     }
-    this.suit.sync(age>=0)
+    if(age>=0&&age<7.96){
+      // The faceplate settles onto its brow hinge, independently of head
+      // yaw. Both pieces still use the same neck and helmet transforms.
+      const visor=this.suit.parts.Visor
+      const hinge=vec(0,.206,.149)
+      const pivot=hinge.clone().applyQuaternion(visor.quaternion).add(visor.position)
+      visor.rotateX(-.82*(1-smooth(age,6.84,7.88)))
+      visor.position.copy(pivot).sub(hinge.applyQuaternion(visor.quaternion))
+      for(const side of ['L','R']){
+        const shell=this.suit.parts['Shoulder'+side]
+        const lift=1-smooth(age,1.96,2.62)
+        const sign=side==='L'?-1:1
+        shell.position.add(vec(-sign*.064,.049,-.015).applyQuaternion(shell.quaternion).multiplyScalar(lift))
+        shell.rotateZ(sign*.21*lift)
+      }
+    }
     this.liner.draw(this.suit.parts,age)
     this.sound.at(video?age:-1)
     const {Trigger:disc,Reactor:reactor}=this.suit.parts
@@ -192,11 +216,16 @@ export class Stage {
     disc.quaternion.copy(reactor.quaternion)
     disc.position.set(0,-.375,.29).applyQuaternion(reactor.quaternion).lerp(reactor.position,dock)
     disc.scale.setScalar((.86+.06*this.sequence.flash(t))*(1-smooth(age,.41,.72)))
+    if(age>=0&&age<.46){
+      reactor.position.copy(disc.position)
+      reactor.scale.y=.01+.99*smooth(age,.16,.44)
+    }
     const active=age<0?disc:reactor
     const core=vec(0,0,.071*active.scale.z).applyQuaternion(active.quaternion).add(active.position)
 
     this.beacon=video?vec((core.x-this.camera.left)*innerWidth/width,(this.camera.top-core.y)*innerHeight/height,
       Math.max(43,Math.min(.30*innerHeight/height,Math.min(innerWidth,innerHeight)*.26))):undefined
+    this.suit.sync(age>=0)
     const paint=this.suit.paint
     paint.uniforms.deployment.value=age
     paint.uniforms.power.value=(age<0?.83+.08*Math.sin(t*.004):.73+.27*smooth(age,.18,.54))+.72*this.sequence.flash(t)
