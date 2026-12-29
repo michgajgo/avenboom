@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "vite inspection --host 0.0.0.0",
+    "dev:legacy": "vite",
     "start": "vite preview",
     "build": "tsc --noEmit && vite build",
     "model": "blender -b -t 2 --factory-startup --python-exit-code 1 -P tools/forge.py && blender -b -t 2 --factory-startup --python-exit-code 1 -P tools/forge.py -- --high",

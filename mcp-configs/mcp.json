@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "blender-mcp": {"command": "uvx", "args": ["mcp-for-blender\u00402.7.0"]},
+    "unity-mcp": {"url": "http://127.0.0.1:8080/mcp"},
+    "unreal-mcp": {"command": "uv", "args": ["--directory", "C:/MCP/unreal-mcp/Python", "run", "unreal_mcp_server.py"]},
+    "github-mcp": {"url": "https://api.githubcopilot.com/mcp/"},
+    "playwright-mcp": {"command": "npx", "args": ["-y", "@playwright/mcp\u00400.0.88", "--isolated", "--browser", "chromium"]}
+  }
+}
