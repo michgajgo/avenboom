@@ -5,22 +5,31 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#050609">
   <meta name="referrer" content="no-referrer">
-  <title>AVENBOOM · IRON MAN</title>
-  <meta name="description" content="카메라를 켜고 가슴의 리액터를 두 번 눌러 아이언맨 슈트를 착용해 보세요.">
+  <title>Avenboom · 나노 아머 착용</title>
+  <meta name="description" content="가슴의 리액터를 두 번 눌러 4.2초 만에 나노 아머를 착용해 보세요.">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Avenboom · 아이언맨 슈트 착용">
-  <meta property="og:description" content="카메라를 켜고 가슴의 리액터를 두 번 눌러 아이언맨 슈트를 착용해 보세요.">
-  <meta property="og:image" content="https://michgajgo.github.io/avenboom/og-armor.jpg">
+  <meta property="og:title" content="Avenboom · 나노 아머 착용">
+  <meta property="og:description" content="가슴의 리액터를 두 번 눌러 4.2초 만에 나노 아머를 착용해 보세요.">
+  <meta property="og:image" content="https://michgajgo.github.io/avenboom/og-nano.jpg">
+  <meta name="twitter:card" content="summary_large_image">
   <meta property="og:url" content="https://michgajgo.github.io/avenboom/">
   <meta property="og:locale" content="ko_KR">
   <link rel="icon" href="data:,">
   <style>
     *{box-sizing:border-box}
+    html{color-scheme:dark;-webkit-tap-highlight-color:#7df9ff40}
+    #controls>*:hover{border-color:#7df9ff}
     html,body{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:none;background:#030407}
     body{touch-action:none;background:radial-gradient(ellipse 69% 87% at 42% 31%,#263344 0%,#10141c 48%,#030406 100%);user-select:none;-webkit-user-select:none}
     video,#fx{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;display:block}
     video{object-fit:cover;transform:scaleX(-1);visibility:hidden}
-    .live video{visibility:visible}
+    .live:not(.suited) video{visibility:visible}
+    body,select,button{font-family:Pretendard,-apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR',system-ui,sans-serif;word-break:keep-all}
+    #controls{position:absolute;top:max(14px,env(safe-area-inset-top));left:max(12px,env(safe-area-inset-left));display:flex;gap:8px}
+    #controls>*{background:#09101de6;color:#e6fbff;border:1px solid #82eafa63;border-radius:9px;min-height:44px;padding:0 12px;font-size:14px;cursor:pointer;touch-action:manipulation}
+    #tip{position:absolute;bottom:max(24px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);color:white;background:#060c17d9;padding:9px 16px;border-radius:10px;width:max-content;max-width:90%;font-size:14px;line-height:1.7;pointer-events:none}
+    #tip:empty{display:none}
+    select:focus-visible{outline:3px solid #7df9ff;outline-offset:3px}
     #notice{position:absolute;bottom:0;left:0;right:0;margin:auto;color:#f5f6fa;border:0;background:linear-gradient(transparent,rgba(0,0,0,.84));padding:64px 1em max(25px,env(safe-area-inset-bottom));cursor:pointer;font:500 14px/1.7 system-ui,sans-serif;text-shadow:0 1px 3px black;white-space:pre-line}
     body:not(.lost) #more,.suited #more{display:none}
     #more{position:absolute;top:max(12px,env(safe-area-inset-top));right:14px;z-index:2;color:#fff;font:500 13px system-ui,sans-serif;text-decoration:none;padding:8px 12px;border-radius:8px;background:rgba(5,8,14,.45);touch-action:auto}
@@ -30,11 +39,16 @@
     #exit:hover{background:#303744}
     button:focus-visible,a:focus-visible{outline:3px solid #77dcff;outline-offset:3px}
   </style>
-  <script type="module" crossorigin src="./assets/index-LOYkOkjC.js"></script>
+  <script type="module" crossorigin src="./assets/index-DFGGBARU.js"></script>
 </head>
 <body>
-  <video id="camera" autoplay playsinline muted></video>
+  <video id="camera" autoplay playsinline muted aria-label="전면 카메라 미리보기"></video>
   <canvas id="fx" aria-hidden="true"></canvas>
+  <div id="controls">
+    <select id="quality" aria-label="화질"><option value="Auto">자동</option><option value="Balanced">균형</option><option value="Saver">절약</option></select>
+    <button id="visor" type="button" hidden>바이저 열기</button>
+  </div>
+  <div id="tip" role="status"></div>
   <a id="more" href="./all/">모아 보기</a>
   <button id="exit" type="button">착용 종료 · 카메라 다시 보기</button>
   <button id="notice" hidden></button>
