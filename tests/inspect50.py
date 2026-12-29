@@ -18,7 +18,11 @@ with sync_playwright() as pw:
     page = browser.new_page(viewport={'width':534,'height':896}, permissions=['camera'])
     errors = []
     page.on('pageerror', lambda e:errors.append(str(e)))
-    page.on('console', lambda msg:errors.append(msg.text) if msg.type=='error' else None)
+    # MediaPipe writes successful XNNPACK initialization to stderr.
+    def report(msg):
+        if msg.type=='error' and msg.text!='INFO: Created TensorFlow Lite XNNPACK delegate for CPU.':
+            errors.append(msg.text)
+    page.on('console', report)
     page.goto(base+'tests/inspection50.html')
     page.wait_for_function('window.ready && stage.suit.paint.uniforms.normalMaps.value && stage.suit.paint.uniforms.detailed.value')
     shots = [(0,4.2,'front'),(45,4.2,'half'),(90,4.2,'side'),(180,4.2,'back'),
