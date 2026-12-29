@@ -3,12 +3,12 @@ import {smooth, vec, type Parts,sides} from './suit'
 
 // One continuous, overlapping flexible underlayer at joints. Even when the
 // wrist turns edge-on, the end of the forearm remains inside the gauntlet.
-// Red enamel, so a gap between plates reads as more armour and never as black.
+// Dark articulated material covers the gaps between rigid plates.
 function enamel(){
   const c=document.createElement('canvas');c.width=c.height=128
   const g=c.getContext('2d')!
   const shade=g.createRadialGradient(48,40,3,64,64,76)
-  for(const [at,color] of [[0,'#ffd9cf'],[.12,'#e8504a'],[.45,'#a81723'],[1,'#6d0e19']] as const)shade.addColorStop(at,color)
+  for(const [at,color] of [[0,'#adb1be'],[.12,'#494654'],[.45,'#241a23'],[1,'#090c14']] as const)shade.addColorStop(at,color)
   g.fillStyle=shade;g.fillRect(0,0,128,128)
   const map=new T.CanvasTexture(c);map.colorSpace=T.SRGBColorSpace
   return map
@@ -16,7 +16,7 @@ function enamel(){
 
 export class Liner {
   private mesh=new T.InstancedMesh(new T.SphereGeometry(1,14,10),
-    new T.MeshMatcapMaterial({matcap:enamel()}),38)
+    new T.MeshMatcapMaterial({matcap:enamel()}),64)
   private obj=new T.Object3D()
   private down=vec(0,-1)
   private d=vec()
@@ -27,7 +27,7 @@ export class Liner {
   }
   draw(p:Parts,age:number){
     const g=this.mesh
-    g.visible=age>3.85
+    g.visible=age>=0
     if(!g.visible)return
     g.count=0
     const span=(a:T.Vector3,b:T.Vector3,r:number,depth=r)=>{
@@ -42,25 +42,32 @@ export class Liner {
       o.updateMatrix()
       g.setMatrixAt(g.count++,o.matrix)
     }
-    const upper=smooth(age,6.33,7.05)
-    const lower=smooth(age,9.25,10.22)
+    const upper=smooth(age,3.52,4.56)
+    const lower=smooth(age,5.25,6.41)
     const c=p.Chest.position,waist=p.Pelvis.position
     for(const s of sides){
       const a=p['Upper'+s].position,b=p['Fore'+s].position,h=p['Palm'+s].position
       const t=p['Thigh'+s].position,k=p['Knee'+s].position,f=p['Boot'+s].position
-      span(waist,t,.206*lower)
-      span(t,k,.161*lower)
-      span(k,f,.123*lower)
-      span(k,k,.151*lower)
-      span(f,f,.107*lower)
-      span(a,b,.15*upper)
-      span(b,b,.14*upper)
-      span(b,h,.106*upper)
-      span(h,h,.106*upper)
-      span(a,p['Shoulder'+s].position,.177*smooth(age,3.85,4.3))
-      span(c,a,.139*upper)
+      span(waist,t,.158*lower)
+      span(t,k,.119*lower)
+      span(k,k,.108*lower)
+      span(f,f,.089*lower)
+      const hinge=vec(0,0,-.036).applyQuaternion(p['Elbow'+s].quaternion).add(b)
+      span(hinge,hinge,.082*upper)
+      span(hinge,h,.069*upper)
+      span(h,h,.076*upper)
+      span(a,p['Shoulder'+s].position,.177*smooth(age,1.83,2.39))
+      span(c,a,.127*upper)
+      for(let i=0;i<15;i++){
+        const digit=p['Finger'+s+i]
+        const tip=vec(0,-.084*digit.scale.y).applyQuaternion(digit.quaternion).add(digit.position)
+        span(digit.position,tip,i<3?.028:i>=12?.021:.026)
+      }
     }
-    span(c.clone().lerp(waist,.24),waist.clone().lerp(c,.12),.365*smooth(age,4.75,5.2),.205)
+    span(c.clone().lerp(waist,.24),waist.clone().lerp(c,.12),.303*smooth(age,2.82,3.24),.205)
+    const collar=vec(0,.18,0).applyQuaternion(p.Neck.quaternion)
+    const skull=vec(0,-.055,-.065).applyQuaternion(p.Cowl.quaternion).add(p.Cowl.position)
+    span(collar,skull,.155,.177)
     g.instanceMatrix.needsUpdate=true
   }
 }

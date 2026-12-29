@@ -3,29 +3,25 @@ import {Frame,studio} from './rig'
 import {Effects} from './effects'
 import {loadSuit,smooth,vec,type Suit} from './suit'
 
-import {assemble} from './assembly'
 import {Sequence,SEALED} from './sequence'
-import {Aperture} from './aperture'
 import {Liner} from './liner'
-import {Gantry} from './gantry'
 import {Sound} from './sound'
 
 export class Stage {
   private camera=new T.OrthographicCamera(-1,1,1,-1,.01,80)
   private scene=new T.Scene()
-  private renderer:T.WebGLRenderer
   private effects:Effects
   private frame?:Frame
   private target?:Frame
   private liner:Liner
-  private gantry:Gantry
   private sound=new Sound()
   private seen=0
   private missing=false
-  private software=false
-  private aperture:Aperture
   private sequence=new Sequence()
   private pressed=false
+  private tapAnchor?:T.Vector3
+  private enhanced=false
+  private permitHD=false
   private beacon?:T.Vector3
   private pointer?:T.Vector2
   private size=vec()
@@ -34,30 +30,39 @@ export class Stage {
   private quality=1
   private cost=0
   private samples=0
-  private constructor(canvas:HTMLCanvasElement,private suit:Suit){
-    this.renderer=new T.WebGLRenderer({canvas,antialias:true,alpha:true,powerPreference:'high-performance'})
-    const gl=this.renderer.getContext()
-    const ext=gl.getExtension('WEBGL_debug_renderer_info')
-    if(ext&&/swiftshader|llvmpipe|software/i.test(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL))){
-      this.software=true
-      this.quality=.82
-      for(const obj of Object.values(this.suit.parts))obj.material.defines.FAST=1
+  private fence:WebGLSync|null=null
+  private constructor(private renderer:T.WebGLRenderer,private suit:Suit,private software:boolean,low:boolean){
+    const gl=renderer.getContext()
+    if(software){
+      this.quality=.74
+      for(const material of suit.materials)material.defines.FAST=1
     }
+    this.permitHD=!low&&gl.getParameter(gl.MAX_TEXTURE_SIZE)>=4096
+    if(low)this.suit.paint.uniforms.economy.value=1
     this.camera.position.z=10
     this.scene.add(suit.root)
+    suit.root.add(suit.parts.Trigger)
     this.liner=new Liner(suit.root)
-    this.gantry=new Gantry(this.scene,this.renderer)
     this.effects=new Effects(suit)
-    this.aperture=new Aperture(suit.parts.Reactor)
   }
   static async create(canvas:HTMLCanvasElement){
-    return new Stage(canvas,await loadSuit())
+    const memory=(navigator as Navigator & {deviceMemory?:number}).deviceMemory??6
+    const renderer=new T.WebGLRenderer({canvas,antialias:memory>=4&&navigator.hardwareConcurrency>4,
+      alpha:true,powerPreference:'high-performance'})
+    const gl=renderer.getContext()
+    const ext=gl.getExtension('WEBGL_debug_renderer_info')
+    const cpu=!!ext&&/swiftshader|llvmpipe|software/i.test(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL))
+    const low=cpu||memory<4
+    return new Stage(renderer,await loadSuit(low),cpu,low)
   }
   hit(x:number,y:number,time=performance.now()){
     this.sound.unlock()
     if(this.pressed)return
     const hub=this.beacon
-    if(hub&&Math.hypot(hub.x-x,hub.y-y)<=hub.z){
+    const first=this.tapAnchor
+    const repeat=first&&time>=first.z&&time-first.z<=890&&Math.hypot(x-first.x,y-first.y)<54
+    if(hub&&(Math.hypot(hub.x-x,hub.y-y)<=hub.z||repeat)){
+      this.tapAnchor=vec(x,y,time)
       this.pressed=true
       if(this.canWear)this.sequence.tap(time)
       return
@@ -68,12 +73,16 @@ export class Stage {
     this.pointer?.set(x/innerWidth,y/innerHeight)
   }
   get worn(){return this.sequence.at(performance.now())>=0}
+  setRoom(photo:HTMLCanvasElement){
+    this.suit.paint.probe(photo)
+  }
   allowWear(on:boolean){
     if(this.canWear&&!on)this.endWear()
     this.canWear=on
   }
   endWear(){
     this.sequence=new Sequence()
+    this.tapAnchor=undefined
     this.sound.at(-1)
     this.effects.reset()
     this.release()
@@ -84,6 +93,8 @@ export class Stage {
     this.target=undefined
     this.beacon=undefined
     this.canWear=false
+    this.missing=false
+    this.suit.paint.probe(null)
     this.endWear()
     this.renderer.clear()
   }
@@ -93,6 +104,10 @@ export class Stage {
       this.frame=f.copy()
       this.sequence=new Sequence()
       this.effects.reset()
+    }
+    if(this.permitHD&&!this.enhanced){
+      this.enhanced=true
+      setTimeout(()=>this.suit.enhance(),200)
     }
     this.target=f
     if(this.canWear)this.sequence.contact(f.pressing,t,f.pressDepth)
@@ -122,6 +137,14 @@ export class Stage {
   draw(t:number,video:HTMLVideoElement|null){
     const dt=t-this.lastDraw
     if(dt<13)return
+    // Bound outstanding draws to a single frame. Never block pointer events
+    // or queue old poses behind a slow software rasterizer.
+    const gl=this.renderer.getContext() as WebGL2RenderingContext
+    if(this.fence){
+      if(gl.clientWaitSync(this.fence,0,0)===gl.TIMEOUT_EXPIRED)return
+      gl.deleteSync(this.fence)
+      this.fence=null
+    }
     if(this.lastDraw&&t-this.lastDraw<3000){
       this.cost+=t-this.lastDraw
       this.samples++
@@ -130,15 +153,16 @@ export class Stage {
       const delay=this.cost/this.samples
       if(delay>35)this.quality=Math.max(.63,this.quality-.12)
       if(delay<20)this.quality=Math.min(1,this.quality+.045)
-      this.suit.paint.uniforms.economy.value=delay>38&&this.quality<.81?1:0
+      if(this.software||delay>38&&this.quality<.81)this.suit.paint.uniforms.economy.value=1
+      else if(this.permitHD&&this.quality>.94&&delay<22)this.suit.paint.uniforms.economy.value=0
       this.samples=this.cost=0
     }
     this.lastDraw=t
     this.resize()
     if(video&&this.target&&this.frame)this.frame.follow(this.target,dt)
     const f=video?this.frame:studio(t/1000,.21+.125*Math.sin(t*.00045))
-    // Drop stale tracking. After a longer absence the suit can assemble again.
-    if(!f||video&&(!video.videoWidth||t-this.seen>(this.missing?620:7000))){
+    // Keep the clean room on screen when tracking is lost.
+    if(!f||video&&(!video.videoWidth||t-this.seen>(this.missing?1150:7000))){
       this.beacon=undefined
       this.renderer.clear()
       this.effects.reset()
@@ -147,38 +171,41 @@ export class Stage {
     }
     const {width,height}=this.fit(f,video)
     const age=video?this.sequence.at(t):SEALED
-    const view={width,height,left:this.camera.left,right:this.camera.right,top:this.camera.top,bottom:this.camera.bottom}
+    if(age<0&&video&&!this.canWear){
+      this.beacon=undefined
+      this.renderer.clear()
+      return
+    }
     for(const [name,bone] of Object.entries(f.bones)){
       const p=this.suit.parts[name]
+      p.visible=age>=0
       p.position.copy(bone.pos)
       p.quaternion.copy(bone.q)
       p.scale.copy(bone.scale)
-      p.visible=true
-      if(name==='Visor'||name==='Cowl')p.scale.multiplyScalar(1.115)
-      if(/^(Upper|Fore|Thigh|Shin|Shoulder|Elbow|Knee)/.test(name)){
-        p.scale.x*=1.09
-        p.scale.z*=1.09
-      }
-      assemble(p,age,f)
     }
-    this.suit.syncHands()
+    this.suit.sync(age>=0)
     this.liner.draw(this.suit.parts,age)
-    this.gantry.draw(f.bones.Chest,video?age:-1,t)
     this.sound.at(video?age:-1)
-    this.aperture.spin(age)
-    const reactor=this.suit.parts.Reactor
-    const core=vec(0,0,.075*reactor.scale.z).applyQuaternion(reactor.quaternion).add(reactor.position)
-    reactor.scale.multiplyScalar(1+.092*this.sequence.flash(t))
-    this.beacon=video?vec((core.x-view.left)*innerWidth/width,(view.top-core.y)*innerHeight/height,
-      Math.max(56,.319*innerHeight/height)):undefined
+    const {Trigger:disc,Reactor:reactor}=this.suit.parts
+    disc.visible=age<.72
+    const dock=smooth(age,0,.46)
+    disc.quaternion.copy(reactor.quaternion)
+    disc.position.set(0,-.375,.29).applyQuaternion(reactor.quaternion).lerp(reactor.position,dock)
+    disc.scale.setScalar((.86+.06*this.sequence.flash(t))*(1-smooth(age,.41,.72)))
+    const active=age<0?disc:reactor
+    const core=vec(0,0,.071*active.scale.z).applyQuaternion(active.quaternion).add(active.position)
+
+    this.beacon=video?vec((core.x-this.camera.left)*innerWidth/width,(this.camera.top-core.y)*innerHeight/height,
+      Math.max(43,Math.min(.30*innerHeight/height,Math.min(innerWidth,innerHeight)*.26))):undefined
     const paint=this.suit.paint
-    // Don't show live camera pixels in the armour's reflections either.
-    paint.probe(age<0?video:null,t)
     paint.uniforms.deployment.value=age
     paint.uniforms.power.value=(age<0?.83+.08*Math.sin(t*.004):.73+.27*smooth(age,.18,.54))+.72*this.sequence.flash(t)
-    paint.uniforms.open.value=age>9&&age<13.48?1:0
     const touch=this.pointer&&!this.pressed?vec(this.camera.left+width*this.pointer.x,this.camera.top-height*this.pointer.y):null
     this.effects.render(f,t,age,touch,Math.hypot(height,width)*1.38)
     this.renderer.render(this.scene,this.camera)
+    if(video instanceof HTMLVideoElement&&this.suit.paint.uniforms.economy.value){
+      this.fence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0)
+      gl.flush()
+    }
   }
 }

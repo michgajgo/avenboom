@@ -35,3 +35,25 @@ test('brief hand jitter does not fire or interrupt a held beam',()=>{
   t.reset()
   assert.equal(t.active,'off')
 })
+
+test('mirrored left and right palms fire and the back of each hand deploys the shield',()=>{
+  const left=example(false)
+  const right=left.map(p=>({...p,x:1-p.x}))
+  assert.equal(classify(left,1,true,'L'),'beam')
+  assert.equal(classify(right,1,true,'R'),'beam')
+  assert.equal(classify(left,1,true,'R'),'shield')
+  assert.equal(classify(right,1,true,'L'),'shield')
+})
+
+test('extended fingers select separate attachments',()=>{
+  const hand=example(true)
+  const open=example(false)
+  for(const [mask,mode] of [[1,'blade'],[3,'volley'],[9,'hammer'],[14,'array']]){
+    const h=hand.slice()
+    for(let i=0;i<4;i++)if((1<<i)&mask){
+      for(let j=5+i*4;j<9+i*4;j++)h[j]=open[j]
+    }
+    h[4]=h[8]
+    assert.equal(classify(h,1,true),mode)
+  }
+})

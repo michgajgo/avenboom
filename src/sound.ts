@@ -1,12 +1,15 @@
 // Synthesised servo and lock sounds. Browsers stay silent until the screen has been touched once.
-const locks=[.5,1.9,3.4,4.8,6.5,7.3,8.5,9.4,10.2,11.5,13.6]
+const locks=[.06,1.9,3.4,4.68,5.58,6.65,7.75]
 
 export class Sound{
   private context?:AudioContext
   private last=-1
   unlock(){
-    this.context??=new AudioContext()
-    void this.context.resume()
+    if(typeof AudioContext==='undefined')return
+    try{
+      this.context??=new AudioContext()
+      void this.context.resume().catch(()=>{})
+    }catch{ /* Audio is optional. Touch input must still work. */ }
   }
   at(age:number){
     const before=this.last

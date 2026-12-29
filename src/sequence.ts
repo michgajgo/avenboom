@@ -1,4 +1,4 @@
-export const SEALED=13.9
+export const SEALED=8.15
 type Source='screen'|'hand'
 
 // Two distinct presses on the core. Staying in contact or dragging across
@@ -17,13 +17,13 @@ export class Sequence {
     if(this.start<0)return -1
     const elapsed=Math.max(0,t-this.start)*.001
     if(this.reversing){
-      if(elapsed>=4.9){this.start=-1;this.reversing=false;return -1}
-      return SEALED*(1-elapsed/4.9)
+      if(elapsed>=3.2){this.start=-1;this.reversing=false;return -1}
+      return SEALED*(1-elapsed/3.2)
     }
     return Math.min(SEALED,elapsed)
   }
   flash(t:number){
-    return Math.max(0,1-(t-this.lastPulse)/330)
+    return Math.min(1,Math.max(0,1-(t-this.lastPulse)/420))
   }
   tap(t:number,source:Source='screen'){
     const age=this.at(t)

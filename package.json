@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "kit": "blender -b -t 2 --factory-startup --python-exit-code 1 -P tools/forge.py -- --kit",
     "dev": "vite inspection --host 0.0.0.0",
     "dev:legacy": "vite",
     "start": "vite preview",

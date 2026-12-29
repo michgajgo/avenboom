@@ -2,6 +2,7 @@ import * as T from 'three'
 import {sides,vec,clamp,smooth,type Suit,type Part} from './suit'
 import {Trigger,type Mode} from './gesture'
 import type { Frame } from './rig'
+import {SEALED} from './sequence'
 
 function haloMap(){
   const c=document.createElement('canvas')
@@ -34,13 +35,19 @@ const boltShader=/*glsl*/`
     vec3 color=blue*(corona+edge)+vec3(.82,1.,1.)*core;
     float comet=smoothstep(.02,.98,x);
     color*=mix(1.,comet,burst);
-    gl_FragColor=vec4(color,head*amount);
+    // The camera is a separate layer below the transparent WebGL canvas.
+    // A dark pixel on this beam's quad must leave that layer visible.
+    float fade=head*amount;
+    float density=clamp(max(color.r,max(color.g,color.b))*fade*.84,0.,1.);
+    gl_FragColor=vec4(color*fade,density);
   }
 `
 function makeBeam(){
   const material=new T.ShaderMaterial({
     uniforms:{time:{value:0},amount:{value:0},burst:{value:0}},
-    transparent:true,blending:T.AdditiveBlending,depthTest:false,depthWrite:false,
+    transparent:true,blending:T.CustomBlending,depthTest:false,depthWrite:false,
+    blendSrc:T.OneFactor,blendDst:T.OneFactor,
+    blendSrcAlpha:T.OneFactor,blendDstAlpha:T.OneMinusSrcAlphaFactor,
     vertexShader:`varying vec2 uvp;
       void main(){uvp=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
     fragmentShader:boltShader
@@ -53,16 +60,43 @@ function makeBeam(){
 export class Effects {
   private map=haloMap()
   private flares:Record<string,T.Sprite>={}
-  private beams=sides.map(()=>makeBeam())
+  private beams=Array.from({length:7},makeBeam)
+  private mounts:Part[]=[]
+  private joint=vec(0,-1,0)
+  private charge=-1
   private triggers=sides.map(()=>new Trigger())
   private started=[0,0]
   private previous:Mode[]=['off','off']
-  private last=[0,0]
-  private burstOrigin=[vec(),vec()]
-  private burstAim=[vec(),vec()]
-  private rnd=Array.from({length:38},(_,i)=>[Math.sin(i*33.7),Math.cos(i*44.4),i/38])
+  private shots=Array.from({length:6},()=>({id:-1,origin:vec(),aim:vec()}))
   constructor(private suit:Suit){
-    suit.root.add(...this.beams)
+    for(let i=0;i<6;i++){
+      const mount=suit.parts.Pod.clone()
+      mount.visible=false
+      this.mounts.push(mount)
+    }
+    suit.root.add(...this.beams,...this.mounts)
+  }
+  private fit(slot:number,name:string,origin:T.Vector3,axis:T.Vector3,k:number,width:number,length=width){
+    const part=this.mounts[slot]
+    part.visible=k>.002
+    part.geometry=this.suit.parts[name].geometry
+    part.position.copy(origin)
+    part.quaternion.setFromUnitVectors(this.joint,axis)
+    part.scale.set(width*Math.sqrt(k),length*k,width*Math.sqrt(k))
+    return part
+  }
+  private shoot(slot:number,origin:T.Vector3,axis:T.Vector3,t:number,length:number,width:number,energy:number,travel?:number){
+    if(energy<=.003||length<=.005)return
+    const ray=this.beams[slot]
+    const offset=travel??0
+    ray.visible=true
+    ray.position.copy(origin).addScaledVector(axis,offset+length*.5)
+    ray.scale.set(length,width,1)
+    ray.rotation.z=Math.atan2(axis.y,axis.x)
+    const u=ray.material.uniforms
+    u.amount.value=energy
+    u.time.value=t*.001
+    u.burst.value=travel===undefined?0:1
   }
   private shine(name:string,p:T.Vector3,w:number,h:number,color:number,intensity:number,screen=false){
     let s=this.flares[name]
@@ -85,13 +119,16 @@ export class Effects {
   reset(){
     this.triggers.forEach(t=>t.reset())
     this.previous=['off','off']
+    this.charge=-1
   }
   render(frame:Frame,t:number,age:number,pointer:T.Vector3|null,reach:number){
     for(const v of Object.values(this.flares))v.visible=false
+    for(const beam of this.beams)beam.visible=false
+    for(const mount of this.mounts)mount.visible=false
     const p=this.suit.parts
     const time=t/1000
     const spot=(part:Part,offset:T.Vector3)=>offset.multiply(part.scale).applyQuaternion(part.quaternion).add(part.position)
-    const reactor=p.Reactor
+    const reactor=age<.46?p.Trigger:p.Reactor
     const front=vec(0,0,1).applyQuaternion(reactor.quaternion).z
     if(reactor.visible&&front>0){
       const c=spot(reactor,vec(0,0,.087))
@@ -101,76 +138,134 @@ export class Effects {
     }
     for(const [i,side] of sides.entries()){
       const s=2*i-1
-      const eye=spot(p.Visor,vec(.127*s,-.002,.291))
-      const eyes=smooth(age,13.48,13.74)
+      const eye=spot(p.Visor,vec(.093*s,-.002,.203))
+      const eyes=smooth(age,7.58,7.91)
       const headOn=vec(0,0,1).applyQuaternion(p.Visor.quaternion).z
-      const k=eyes*clamp(headOn,0,1)*(.64+.32*Math.exp(-(((age-13.74)*5)**2)))
+      const k=eyes*clamp(headOn,0,1)*(.64+.32*Math.exp(-(((age-7.91)*5)**2)))
       const size=p.Visor.scale.x
       this.shine('eye'+side,eye,.46*size,.21*size,0x51caff,k)
       this.shine('streak'+side,eye,.74*size,.022*size,0x81dfff,k*.65)
       const palm=p['Palm'+side]
-      const c=spot(palm,vec(0,-.123,.14))
+      const c=spot(palm,vec(0,-.123,.081))
       const facing=vec(0,0,1).applyQuaternion(palm.quaternion).z
       const handScale=palm.scale.x
-      if(palm.visible)this.shine('palm'+side,c,.44*handScale,.44*handScale,0x48bcff,.56*facing)
-      const beam=this.beams[i]
-      beam.visible=false
+      if(palm.visible&&age>5.03)this.shine('palm'+side,c,.44*handScale,.44*handScale,0x48bcff,.56*facing)
       const uni=this.suit.paint.uniforms
       uni.beamStrength.value[i]=0
       const touch=pointer&&(pointer.x>=0?1:0)===i
-      const mode=age<13.65||frame.pressing?'off':touch?'beam':this.triggers[i].update(frame.mode[side],t)
-      if(mode!==this.previous[i]){this.started[i]=t;this.previous[i]=mode;this.last[i]=-1}
-      if(mode==='off')continue
-      const burst=mode==='burst'
-      const dt=(t-this.started[i])/1000
-      const phase=burst?(dt%.58)/.58:dt
-      const cue=burst?1-smooth(phase,.25,.58):smooth(dt,0,.19)
-      if(burst){
-        // Draw the volley from the outer gauntlet instead of the closed palm.
-        c.copy(spot(p['Fore'+side],vec(.096*s,-.577,.149)))
+      const trigger=this.triggers[i]
+      const armed=age===SEALED&&!frame.pressing
+      if(!armed||touch)trigger.reset()
+      const mode=!armed?'off':touch?'beam':trigger.update(frame.mode[side],t)
+      const slot=3*i
+      if(mode!==this.previous[i]){
+        this.started[i]=t
+        this.previous[i]=mode
+        for(let j=0;j<3;j++)this.shots[slot+j].id=-1
       }
+      if(mode==='off')continue
+      const dt=(t-this.started[i])*.001
+      const grow=smooth(dt,0,.28)
+      const fore=p['Fore'+side]
+      const axis=palm.position.clone().sub(fore.position).normalize()
+      const normal=vec(0,0,1).applyQuaternion(palm.quaternion)
+      const wrist=palm.position.clone()
+      // Attachments grow out of the hand or the shoulder socket. All fire
+      // origins below come from these same transforms, including during roll.
+      if(mode==='shield'){
+        const hub=spot(palm,vec(0,-.122,-.159))
+        const disc=this.fit(slot,'Shield',hub,axis,grow,handScale)
+        disc.quaternion.copy(palm.quaternion).multiply(new T.Quaternion(0,1,0,0))
+        disc.scale.setScalar(grow*handScale)
+        this.shine('shield'+side,spot(disc,vec(0,0,.138)),1.24*handScale,1.24*handScale,0x36d5ff,.78*grow)
+        continue
+      }
+      if(mode==='blade'||mode==='hammer'){
+        const blade=mode==='blade'
+        const dir=blade?p['Finger'+side+'5'].position.clone().sub(wrist).normalize():axis
+        if(dir.lengthSq()<.5)dir.copy(axis)
+        const hub=blade?spot(palm,vec(0,-.089,-.121)):wrist
+        const tool=this.fit(slot,blade?'Blade':'Hammer',hub,dir,grow,handScale,handScale)
+        const tip=spot(tool,vec(0,blade?-1.13:-.37,.06))
+        this.shine('edge'+side,tip,.72,.72,0x58dbff,grow*.88)
+        uni.beamPos.value[i].set(tip.x,tip.y)
+        uni.beamStrength.value[i]=.45*grow
+        continue
+      }
+      const volley=mode==='volley',array=mode==='array'
+      const burst=mode==='burst'||volley
+      const halo=burst?0xff802c:0x40caff
+      const hot=burst?0xffebaf:0xd9ffff
+      if(mode==='burst'){
+        const dir=axis.clone().lerp(vec(.34*s,.14,1).normalize(),.41).normalize()
+        const cannon=this.fit(slot,'Cannon',wrist,dir,grow,handScale)
+        c.copy(spot(cannon,vec(0,-.445,0)))
+      }
+      if(volley||array)c.copy(spot(p['Shoulder'+side],vec(.074*s,.142,.025)))
+      let aim=touch?pointer.clone().sub(c).setZ(0):vec()
+      if(aim.length()<.1){
+        if(array||volley)aim.set(s,.36+.25*Math.tanh(palm.position.y),0)
+        else if(burst)aim.set(.36*s+.58*axis.x,.13+.52*axis.y,0)
+        else aim.set(s*.39+normal.x,.14+normal.y,0)
+      }
+      if(aim.lengthSq()<.01)aim.x=s
+      aim.normalize()
+      const delay=mode==='beam'?0:.23
+      const cue=smooth(dt,delay,delay+.14)
       uni.beamStrength.value[i]=cue
       uni.beamPos.value[i].set(c.x,c.y)
-      const halo=burst?0xff802c:0x40caff, hot=burst?0xffebaf:0xd9ffff
-      const amp=(.91+.09*Math.sin(t*.041))*cue
-      this.shine('flash'+side,c,1.19*handScale,.94*handScale,halo,amp*1.29,true)
-      this.shine('core'+side,c,.37*handScale,.35*handScale,hot,amp*2,true)
-      this.shine('ray'+side,c,1.96*handScale,.027*handScale,hot,amp,true)
-      let aim=pointer?.clone().sub(c).setZ(0)??vec()
-      if(!touch || aim.length()<.1){
-        const normal=vec(0,0,1).applyQuaternion(palm.quaternion)
-        aim=vec(s*.56+normal.x*.37,.17+normal.y*.39)
-      }
-      aim.normalize()
-      if(burst){
-        const shot=Math.floor(dt/.58)
-        if(shot!==this.last[i]){
-          this.last[i]=shot
-          this.burstOrigin[i].copy(c)
-          this.burstAim[i].copy(aim)
+      const amp=(.95+.045*Math.sin(t*.034))*cue
+      const count=volley||array?3:1
+      for(let j=0;j<count;j++){
+        const id=slot+j
+        const origin=c.clone()
+        const dir=aim.clone()
+        if(volley||array){
+          const a=(j-1)*.28*s
+          dir.set(aim.x*Math.cos(a)-aim.y*Math.sin(a),aim.x*Math.sin(a)+aim.y*Math.cos(a),0)
+          const anchor=c.clone().add(vec((j-1)*s*.119,.096-.052*j,-.05*j).multiplyScalar(grow))
+          const nozzle=dir.clone().setZ(1.05).normalize()
+          const pod=this.fit(id,'Pod',anchor,nozzle,grow,.53,.83)
+          origin.copy(spot(pod,vec(0,-.327,0)))
         }
-        aim.copy(this.burstAim[i]);c.copy(this.burstOrigin[i])
-      }
-      const head=burst?phase*reach*1.72:reach*smooth(dt,.093,.274)
-      const tail=burst?Math.max(0,head-.84):0
-      beam.visible=head>.015
-      beam.position.copy(c).addScaledVector(aim,(head+tail)*.5)
-      beam.scale.set(head-tail,(burst?.34:.57)*handScale*(1+Math.sin(time*38)*.045),1)
-      beam.rotation.z=Math.atan2(aim.y,aim.x)
-      const u=beam.material.uniforms
-      u.time.value=time;u.amount.value=burst?1:amp;u.burst.value=burst?1:0
-      if(burst){
-        const point=c.clone().addScaledVector(aim,head*.96)
-        this.shine('warhead'+side,point,.38,.38,halo,1.44,true)
-        this.shine('hottest'+side,point,.16,.16,hot,2.4,true)
-      }
-      for(const [j,[x,y,delay]] of this.rnd.entries()){
-        const cycle=(time*2.15+delay)%1
-        const at=c.clone().addScaledVector(aim,cycle*.53)
-        at.x+=x*cycle*.47;at.y+=y*cycle*.53-.12*cycle*cycle
-        const w=(1-cycle)*.067*handScale
-        this.shine(side+j,at,w,w,hot,(1-cycle)*cue*1.6,true)
+        const w=count===1?handScale:.49
+        let power=amp
+        if(burst){
+          const clock=dt-delay-j*.105
+          if(clock<0)continue
+          const cycle=volley?.94:.57
+          const phase=clock%cycle/cycle
+          const shot=this.shots[id]
+          if(shot.id!==Math.floor(clock/cycle)){
+            shot.id=Math.floor(clock/cycle)
+            shot.origin.copy(origin)
+            shot.aim.copy(dir)
+          }
+          const length=phase*reach*1.92
+          const tail=Math.max(0,length-(volley?.57:.89))
+          this.shoot(id,shot.origin,shot.aim,t,length-tail,.38*w,1,tail)
+          const tip=shot.origin.clone().addScaledVector(shot.aim,length)
+          this.shine('shot'+id,tip,.53*w,.53*w,halo,1.44,true)
+          this.shine('hot'+id,tip,.19*w,.19*w,hot,2,true)
+          power=1-smooth(phase,.07,.42)
+        }else{
+          this.shoot(id,origin,dir,t,reach*smooth(dt,delay+.069,delay+.25),.54*w,amp)
+        }
+        this.shine('flash'+id,origin,1.18*w,.85*w,halo,power*1.29,true)
+        this.shine('core'+id,origin,.31*w,.35*w,hot,power*2,true)
+        this.shine('ray'+id,origin,1.67*w,.028*w,hot,power,true)
       }
     }
+    if(!pointer&&this.previous[0]==='beam'&&this.previous[1]==='beam'){
+      if(this.charge<0)this.charge=t
+      const dt=(t-this.charge)*.001
+      const k=smooth(dt,.14,.78)
+      const heart=spot(reactor,vec(0,0,.098))
+      this.shine('charge',heart,1.3,1.3,0x42ceff,k*1.7,true)
+      this.shine('chargeLine',heart,2.6,.077,0xcaffff,k,true)
+      const dir=vec(0,0,1).applyQuaternion(reactor.quaternion)
+      dir.set(dir.x,-.49+dir.y*.31,0).normalize()
+      this.shoot(6,heart,dir,t,reach*smooth(dt,.78,1.06),1.24,k)
+    }else this.charge=-1
   }
 }

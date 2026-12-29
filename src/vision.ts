@@ -7,6 +7,9 @@ export interface Finding {
   face:Dot[]
   rotation:number[]
   hands:Dot[][]
+  anatomical:('L'|'R'|null)[]
+  checked:boolean
+  worker:boolean
   snapshot?:ImageBitmap
   t:number
 }
@@ -26,6 +29,7 @@ export async function makeDetector(base:string,worker:boolean){
   })
   let face:FaceLandmarker|undefined
   let hands:HandLandmarker|undefined
+  let initialized=false
   const extras=(async()=>{
     try{
       face=await FaceLandmarker.createFromOptions(files('face'),{
@@ -37,6 +41,7 @@ export async function makeDetector(base:string,worker:boolean){
         ...opts('hand_landmarker'),numHands:2,minHandDetectionConfidence:.42,minHandPresenceConfidence:.42
       })
     }catch(e){console.error('Hand model unavailable',e)}
+    initialized=true
   })()
   // Downsize input for tracking, keeping the original frame for the background photo.
   const small=worker?new OffscreenCanvas(1,1):undefined
@@ -44,7 +49,7 @@ export async function makeDetector(base:string,worker:boolean){
   let lastFace=-Infinity,lastHands=-Infinity
   let head:ReturnType<FaceLandmarker['detectForVideo']>|undefined
   let fingers:ReturnType<HandLandmarker['detectForVideo']>|undefined
-  let costly=false,tick=0
+  let costly=false,tick=0,lastCost=0
   function detect(image:HTMLVideoElement|ImageBitmap|HTMLCanvasElement,t:number):Finding {
     const start=performance.now()
     let input=image
@@ -61,19 +66,24 @@ export async function makeDetector(base:string,worker:boolean){
     // On slower hardware, interleave the two auxiliary tasks. Always solve
     // the skeleton; do not queue old camera frames behind a busy worker.
     tick++
-    if(face && (!costly||tick%2===0||t-lastFace>120)){
+    if(face && (!costly||tick%2===0||!head||t-lastFace>205&&tick%3===0)){
       head=face.detectForVideo(input,t);lastFace=t
     }
-    if(hands && (!costly||tick%2===1||t-lastHands>120)){
+    if(hands && (!costly||tick%2===1||!fingers||t-lastHands>112&&tick%3!==0)){
       fingers=hands.detectForVideo(input,t);lastHands=t
     }
     const spent=performance.now()-start
-    if(spent>42)costly=true
-    if(spent<16)costly=false
+    lastCost=.8*lastCost+.2*spent
+    if(lastCost>36)costly=true
+    if(lastCost<17)costly=false
     return {
       pose:body.landmarks[0]??[],world:body.worldLandmarks[0]??[],
       face:head?.faceLandmarks[0]??[],rotation:head?.facialTransformationMatrixes[0]?.data??[],
-      hands:fingers?.landmarks??[],t
+      hands:fingers?.landmarks??[],t,
+      // MediaPipe assumes mirrored selfie input. The inference image is
+      // unmirrored. Correct handedness once, before assigning the wrists.
+      anatomical:fingers?.handedness.map(([h])=>!h||h.score<.74?null:h.categoryName==='Right'?'L':'R')??[],
+      worker,checked:initialized&&(!hands||!!fingers)&&(!face||!!head)
     }
   }
   const close=()=>{pose.close();void extras.then(()=>{face?.close();hands?.close()})}

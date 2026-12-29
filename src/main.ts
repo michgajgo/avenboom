@@ -14,7 +14,10 @@ let sequence=0
 const room=document.querySelector<HTMLElement>('#room')!
 const plate=document.querySelector<HTMLButtonElement>('#plate')!
 const exit=document.querySelector<HTMLButtonElement>('#exit')!
-const backdrop=new Backdrop(plate,document.querySelector<HTMLElement>('#hint')!,document.querySelector<HTMLCanvasElement>('#background')!)
+const photo=document.querySelector<HTMLCanvasElement>('#background')!
+const backdrop=new Backdrop(plate,document.querySelector<HTMLElement>('#hint')!,photo)
+let lastPresence=-Infinity
+let haveBody=false
 plate.onclick=()=>{
   backdrop.toggle(performance.now())
   stage?.allowWear(backdrop.ready)
@@ -29,7 +32,9 @@ function alertOnly(message:string,action:()=>void){
 function stop(){
   ++sequence
   live=false
-  document.body.classList.remove('live','suited')
+  document.body.classList.remove('live','suited','lost')
+  lastPresence=-Infinity
+  haveBody=false
   tracking?.stop()
   tracking=undefined
   stage?.reset()
@@ -66,7 +71,12 @@ async function run(id:number){
       const w=video.videoWidth,h=video.videoHeight
       const frame=solve(data,w/h)
       const nobody=!data.pose.length&&!data.face.length&&!data.hands.length
-      backdrop.see(data.snapshot??video,nobody,data.t)
+      if(frame)lastPresence=performance.now()
+      haveBody=!!frame
+      if(!backdrop.ready&&data.checked&&(!nobody||data.snapshot||!data.worker)){
+        backdrop.see(data.snapshot??video,nobody,data.t)
+        if(backdrop.ready)stage.setRoom(photo)
+      }
       stage.allowWear(backdrop.ready)
       stage.receive(frame,data.t)
     },()=>onFailure('Tracking unavailable'))
@@ -106,10 +116,12 @@ import('./stage').then(({Stage})=>Stage.create(canvas)).then(created=>{
   stage=created
   function render(t:number){
     if(!paused&&!document.hidden){
-      if(live)tracking?.step(t)
+      if(live)tracking?.step(t,!backdrop.ready)
       const suited=live&&created.worn
+      const lost=!haveBody&&t-lastPresence>1100
       document.body.classList.toggle('suited',suited)
-      room.hidden=suited
+      document.body.classList.toggle('lost',lost)
+      room.hidden=suited||backdrop.ready&&!lost
       if(live||!notice.hidden)created.draw(t,live?video:null)
     }
     requestAnimationFrame(render)
@@ -119,7 +131,8 @@ import('./stage').then(({Stage})=>Stage.create(canvas)).then(created=>{
 
 window.addEventListener('pointerdown',event=>{
   if(event.target===notice||(event.target as HTMLElement).closest?.('#more,#room,#exit')||!event.isPrimary)return
-  stage?.hit(event.clientX,event.clientY,event.timeStamp>1e12?performance.now():event.timeStamp)
+  const time=event.timeStamp
+  stage?.hit(event.clientX,event.clientY,time>0&&time<1e12?time:performance.now())
 })
 window.addEventListener('pointermove',event=>{
   if(event.buttons&&event.isPrimary)stage?.move(event.clientX,event.clientY)

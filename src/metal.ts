@@ -12,23 +12,44 @@ export const finishes: Record<string,number[]> = {
 }
 
 const vertexShader = /*glsl*/`
+  #ifdef ATLAS
+    attribute float panel;
+    uniform vec4 transform[PANEL_COUNT],orientation[PANEL_COUNT];
+    vec3 rotatePanel(vec3 v,vec4 q){
+      return v+2.*cross(q.xyz,cross(q.xyz,v)+q.w*v);
+    }
+  #endif
   attribute vec3 pigment;
   attribute float activation;
+  uniform float deployment;
   attribute vec2 finish;
-  varying vec3 n, paint, p, local;
-  varying vec2 layer;
+  varying vec3 n, base, p, local;
+  varying vec2 coating, atlasUV;
   varying float onset;
   void main(){
     onset=activation;
     vec3 norm=normal;
     vec4 vertex=vec4(position,1.);
-    #ifdef USE_INSTANCING
-      mat3 im=mat3(instanceMatrix);
-      norm=im*(norm/vec3(dot(im[0],im[0]),dot(im[1],im[1]),dot(im[2],im[2])));
-      vertex=instanceMatrix*vertex;
+    if(onset>=0. && deployment<8.1){
+      float d=deployment-onset;
+      // Expand the metal along the bone without separating joint ends.
+      vertex.xz*=.965+.035*smoothstep(-.36,.075,d);
+    }
+    #ifdef ATLAS
+      int id=int(panel);
+      vec4 pose=transform[id],q=orientation[id];
+      vertex.y*=pose.w;
+      norm.y/=pose.w;
+      vertex.xyz=rotatePanel(vertex.xyz,q)+pose.xyz;
+      norm=rotatePanel(norm,q);
+      atlasUV=uv;
+      base=vec3(0.);coating=vec2(0.);
+    #else
+      base=pigment;coating=finish;
+      atlasUV=vec2(0.);
     #endif
-    n = normalMatrix * norm;
-    paint = pigment; layer = finish; local = position;
+    n=normalMatrix*norm;
+    local=position;
     vec4 view = modelViewMatrix * vertex;
     p = view.xyz;
     gl_Position = projectionMatrix * view;
@@ -36,13 +57,17 @@ const vertexShader = /*glsl*/`
 `
 
 const fragmentShader = /*glsl*/`
-  varying vec3 n, paint, p, local;
-  varying vec2 layer;
+  varying vec3 n, base, p, local;
+  varying vec2 coating, atlasUV;
   varying float onset;
   uniform vec3 room;
-  uniform float direction, live, power, open, economy;
+  uniform float direction, live, power, economy;
   uniform vec2 beamPos[2];
-  uniform sampler2D mirror, studio, scratches, metalMap;
+  uniform sampler2D mirror, studio;
+  #ifdef ATLAS
+  uniform sampler2D albedo, surface, detail;
+  uniform float normalMaps;
+  #endif
   uniform float deployment, detailed;
   uniform float beamStrength[2];
   float hash(vec2 p){
@@ -60,34 +85,82 @@ const fragmentShader = /*glsl*/`
     return (1.-smoothstep(-blur,blur,d))*smoothstep(0.,.27,dot(w,r));
   }
   void main(){
-    #ifdef OPEN_COWL
-    if(open>.5 && length(vec2(local.x/.216,(local.y-.018)/.279))<1.) discard;
-    #endif
     vec3 seam=vec3(0.);
-    if(onset>=0.&&deployment<13.88){
-      vec3 cell=floor(local*vec3(86.,125.,79.));
-      float edge=deployment-onset+.082*(hash(cell.xy+cell.z*.127)-.5);
-      if(edge<0.)discard;
-      seam=vec3(.37,.81,1.)*(1.-smoothstep(.0,.105,edge));
+    if(onset>=0.&&deployment<8.1){
+      // Offset rows of overlapping cells and advancing filaments are in
+      // object space, so even unfinished metal stays glued to a bent limb.
+      vec2 plane=local.xy+local.z*vec2(.43,.26);
+      vec2 grid=plane*vec2(58.,92.);
+      grid.x+=.5*mod(floor(grid.y),2.);
+      vec2 cell=floor(grid);
+      float r=hash(cell);
+      float trail=sin(plane.x*93.+local.z*18.+sin(plane.y*39.)*1.42);
+      float edge=deployment-onset+.16*(r-.5)+.068*trail;
+      if(edge<0.){
+        vec3 normalDir=normalize(n);
+        float rim=pow(1.-abs(normalDir.z),2.);
+        float diffuse=max(0.,dot(normalDir,vec3(-.6,.7,.36)));
+        float facet=step(.1,fract(grid.x))*step(.11,fract(grid.y));
+        vec3 graphite=vec3(.052,.062,.087)+vec3(.12,.146,.175)*diffuse+
+          vec3(.14,.13,.13)*rim+vec3(.031)*r*facet;
+        float wire=smoothstep(.82,1.,trail);
+        float front=smoothstep(-.53,0.,edge);
+        graphite+=front*(vec3(.29,.017,.019)+vec3(.13,.56,.69)*(wire+r*.32));
+        gl_FragColor=vec4(graphite,1.);
+        return;
+      }
+      seam=vec3(.28,.76,1.)*(1.-smoothstep(.0,.088,edge))+
+           vec3(.42,.12,.04)*(1.-smoothstep(.0,.29,edge))*(.3+r);
     }
+    vec3 paint=base;
+    vec2 layer=coating;
+    #ifdef ATLAS
+      vec3 channels=texture2D(surface,atlasUV).rgb;
+      paint=texture2D(albedo,atlasUV).rgb;
+      #ifdef HELMET
+        float lacquer=smoothstep(.19,.31,paint.r-paint.g);
+        paint*=mix(vec3(1.09,1.,.91),vec3(1.,.29,.32),lacquer);
+      #else
+        paint*=mix(vec3(1.79,1.19,1.17),vec3(1.38,1.21,1.05),smoothstep(.20,.36,paint.g));
+      #endif
+      layer=vec2(.14+channels.g*.47,.32+.59*channels.b);
+      if(channels.r>.09) {
+        paint=mix(vec3(.08,.46,.76),vec3(1.,1.26,1.34),smoothstep(.09,.75,channels.r));
+        layer.x=-1.;
+      }
+    #endif
     if(layer.x<0.) {
       gl_FragColor=vec4(mix(vec3(.025,.03,.046),paint,power)+seam,1.);
       return;
     }
     vec3 N=normalize(n);
     vec3 V=normalize(vec3(-p.xy*.115,1.));
-    vec3 metal=vec3(1.,.5,1.);
-    if(detailed>.5&&economy<.5){
-      vec2 st=local.xy*.81+local.z*vec2(.21,.36);
-      metal=texture2D(metalMap,st).rgb;
-      vec3 scratch=texture2D(scratches,st).rgb*2.-1.;
-      N=normalize(N+vec3(scratch.xy*.078,0.));
+    #ifdef FAST
+    vec3 refl=reflect(-V,N);
+    float light=dot(N,vec3(-.44,.6,.66));
+    float strip=smoothstep(.82,.93,abs(refl.x))+.61*smoothstep(.94,.99,refl.y);
+    vec3 lit=paint*(.39+.56*max(0.,light)+.18*N.y+.24*room);
+    vec3 edges=layer.y*(vec3(.19,.22,.29)*strip+
+      vec3(.68,.76,.83)*pow(max(0.,dot(refl,vec3(.52,.39,.76))),52.));
+    gl_FragColor=vec4(lit+edges+seam,1.);
+    #else
+    #ifdef ATLAS
+    if(normalMaps>.5&&economy<.5){
+      // Derive the tangent frame from this panel's actual UV chart, including mirrored islands.
+      vec3 ax=dFdx(p),ay=dFdy(p);
+      vec2 tx=dFdx(atlasUV),ty=dFdy(atlasUV);
+      vec3 dx=cross(ay,N),dy=cross(N,ax);
+      vec3 tangent=dx*tx.x+dy*ty.x,bitangent=dx*tx.y+dy*ty.y;
+      float inv=inversesqrt(max(1e-20,max(dot(tangent,tangent),dot(bitangent,bitangent))));
+      vec2 slope=texture2D(detail,atlasUV).xy*2.-1.;
+      N=normalize(N+(tangent*slope.x+bitangent*slope.y)*inv*.47);
     }
+    #endif
     vec3 R=reflect(-V,N);
     float nv=clamp(dot(N,V),0.,1.);
     float f=pow(1.-nv,3.6);
-    float rough=clamp(layer.x+(metal.g-.5)*.14,.09,.83);
-    float coat=layer.y*(.91+.09*metal.b);
+    float rough=clamp(layer.x,.09,.83);
+    float coat=layer.y;
     if(economy>.5){
       vec3 sky=texture2D(mirror,vec2(.5-.43*R.x,.5+.42*R.y),2.).rgb;
       vec3 l=normalize(vec3(-.54+.23*direction,.78,.68));
@@ -112,11 +185,8 @@ const fragmentShader = /*glsl*/`
     float lum=dot(room,vec3(.28,.57,.15));
     float exposure=mix(1.,clamp(.60+lum*.85,.62,1.23),live);
     vec2 uv=vec2(.50-.45*R.x,.5+.47*R.y);
-    // Video is sampled as an approximate reflection probe. Bias the mip level
-    // with surface roughness so no high-frequency camera grain is reflected.
+    // Sample only the empty background plate for room reflections.
     vec3 cam=texture2D(mirror,uv,rough*4.5).rgb;
-    // Avoid repeating a reflection of the subject on every individual plate.
-    cam=mix(cam,room*.53,1.-smoothstep(.11,.37,abs(uv.x-.5)));
     vec3 refl=mix(vec3(.2,.24,.31),cam,live);
     vec3 diff=paint*(.21+.44*max(0.,light)+.19*max(0.,fill)+.08*N.y);
     diff+=paint*.38*(smoothstep(-.1,.6,R.y)-.27);
@@ -128,10 +198,6 @@ const fragmentShader = /*glsl*/`
     // Broad skylight, left window with mullions, warm reflected floor,
     // cool vertical rim light and smaller hot reflected highlights.
     env+=vec3(.96,.982,1.)*card(R,vec3(.04,1.,-.2),vec2(.69,.18),m*1.55)*.58;
-    #ifdef FAST
-    env+=vec3(.54,.67,.9)*smoothstep(.80,.93,abs(R.x))*(.55+R.y*.2);
-    env+=white*card(R,vec3(-.86,.5,.3),vec2(.21,.6),m)*.75;
-    #else
     env+=vec3(.46,.58,.80)*card(R,vec3(.68,.17,-.84),vec2(.14,.99),m)*1.25;
     env+=vec3(.93,.96,1.)*card(R,vec3(-.7,.18,-.84),vec2(.13,.79),m)*.69;
     env+=white*card(R,vec3(-.86,.50,.3),vec2(.23,.6),m)*(.81-.26*direction);
@@ -139,7 +205,6 @@ const fragmentShader = /*glsl*/`
     env+=vec3(1.,.88,.71)*card(R,vec3(.88,.26,.41),vec2(.075,.6),m)*.45*sun;
     env+=vec3(.54,.68,.89)*card(R,vec3(.14,.6,.78),vec2(.43,.042),m*1.25)*.47;
     env+=vec3(.74,.49,.32)*card(R,vec3(.25,-1.,.25),vec2(.59,.22),m*2.)*.22;
-    #endif
     env+=white*1.4*pow(max(0.,dot(R,key)),mix(120.,20.,rough));
     env+=vec3(.89,.77,.63)*.67*pow(max(0.,dot(R,L)),74.);
     env+=vec3(.29,.38,.51)*f;
@@ -147,9 +212,10 @@ const fragmentShader = /*glsl*/`
       vec2 sphere=vec2(.5+atan(R.z,R.x)*.159155,.5+asin(clamp(R.y,-1.,1.))*.31831);
       vec3 radiance=textureLod(studio,sphere,rough*8.).rgb;
       env=.85*env+.78*radiance/(.73+radiance);
-      diff*=.78+.22*metal.r;
     }
-    vec3 specTint=mix(vec3(.56)+paint*.28,paint*.71+.18,brushed*.86);
+    vec3 specTint=mix(vec3(.43)+paint*.42,paint*.71+.18,brushed*.86);
+    float lacquerStrength=smoothstep(.12,.37,paint.r-paint.g);
+    specTint*=mix(vec3(1.),vec3(1.,.68,.71),lacquerStrength);
     vec3 color=diff+specTint*env*coat*.76;
     float radial=clamp(dot(N,vec3(-.3,.4,.91)),0.,1.);
     color*=.67+.33*radial+.11*smoothstep(.18,.23,R.y);
@@ -166,11 +232,12 @@ const fragmentShader = /*glsl*/`
       color+=vec3(.14,.57,1.)*beamStrength[i]*coat/(1.+26.*d*d);
     }
     float lumC=dot(color,vec3(.268,.615,.117));
-    color=mix(color,vec3(lumC),.08);
+    color=mix(color,vec3(lumC),-.08);
     color*=exposure*.946;
     color+=vec3(.49,.6,.75)*pow(max(0.,dot(R,normalize(vec3(.4,.128,.84)))),160.)*coat;
     color+=white*card(R,vec3(-.83,.21,.05),vec2(.032,.472),m*.45)*.69*coat;
     gl_FragColor=vec4(color+seam,1.);
+    #endif
   }
 `
 
@@ -182,34 +249,27 @@ export function makePaint(){
   const texture=new T.CanvasTexture(surface)
   const uniforms={
     deployment:{value:-1},detailed:{value:0},
-    studio:{value:null as T.Texture|null},scratches:{value:null as T.Texture|null},metalMap:{value:null as T.Texture|null},
+    studio:{value:null as T.Texture|null},normalMaps:{value:0},
     room:{value:new T.Vector3(.5,.48,.45)},
     live:{value:0}, direction:{value:0}, mirror:{value:texture},
-    economy:{value:0},power:{value:1},open:{value:0},
+    economy:{value:0},power:{value:1},
     beamPos:{value:[new T.Vector2(),new T.Vector2()]},
     beamStrength:{value:[0,0]},
   }
   const material=new T.ShaderMaterial({uniforms,vertexShader,fragmentShader})
-  const loader=new T.TextureLoader()
-  void Promise.all([new HDRLoader().loadAsync('./surface/studio.hdr'),loader.loadAsync('./surface/normal.jpg'),loader.loadAsync('./surface/arm.jpg')])
-    .then(([hdr,normal,metal])=>{
-      for(const map of [hdr,normal,metal]){
-        map.wrapS=T.RepeatWrapping
-        if(map!==hdr)map.wrapT=T.RepeatWrapping
-        map.generateMipmaps=true
-        map.minFilter=T.LinearMipmapLinearFilter
-        map.needsUpdate=true
-      }
-      uniforms.studio.value=hdr
-      uniforms.scratches.value=normal
-      uniforms.metalMap.value=metal
-      uniforms.detailed.value=1
-    }).catch(()=>console.warn('Using camera probe only'))
-  let last=0
-  function probe(input:HTMLVideoElement|null, t:number) {
+  function loadFinish(){
+    void new HDRLoader().loadAsync('./surface/studio.hdr')
+      .then(hdr=>{
+        hdr.wrapS=T.RepeatWrapping
+        hdr.generateMipmaps=true
+        hdr.minFilter=T.LinearMipmapLinearFilter
+        hdr.needsUpdate=true
+        uniforms.studio.value=hdr
+        uniforms.detailed.value=1
+      }).catch(()=>console.warn('Using camera probe only'))
+  }
+  function probe(input:HTMLCanvasElement|null) {
     if(!input) { uniforms.live.value=0;return }
-    if(t-last<110||input.readyState<2) return
-    last=t
     const {width:w,height:h}=surface
     ctx.drawImage(input,0,0,w,h)
     const rgb=ctx.getImageData(0,0,w,h).data
@@ -223,10 +283,10 @@ export function makePaint(){
       weight+=255
     }
     const u=uniforms
-    u.room.value.lerp(new T.Vector3(r/weight,g/weight,b/weight),.21)
-    u.direction.value=T.MathUtils.lerp(u.direction.value,T.MathUtils.clamp(dir*3/weight,-1,1),.2)
+    u.room.value.set(r/weight,g/weight,b/weight)
+    u.direction.value=T.MathUtils.clamp(dir*3/weight,-1,1)
     u.live.value=1
     texture.needsUpdate=true
   }
-  return {material,uniforms,probe}
+  return {material,uniforms,probe,loadFinish}
 }

@@ -59,7 +59,7 @@ export class Tracking {
     this.local?.close()
     this.stopWorker()
   }
-  step(t:number){
+  step(t:number,capture:boolean){
     const v=this.video
     if(this.stopped||!this.ready||this.busy||v.readyState<2||v.currentTime===this.lastFrame||t-this.lastTime<31)return
     this.lastFrame=v.currentTime
@@ -70,7 +70,7 @@ export class Tracking {
       this.timer=window.setTimeout(()=>void this.fallback('Vision timed out'),7000)
       createImageBitmap(v).then(input=>{
         if(worker!==this.worker){input.close();return}
-        worker.postMessage({input,t},[input])
+        worker.postMessage({input,t,capture},[input])
       }).catch(e=>void this.fallback(e))
     }else if(this.local){
       try{this.found(this.local.detect(v,t))}

@@ -5,12 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#050609">
   <meta name="referrer" content="no-referrer">
-  <title>AVENBOOM · MARK IV</title>
-  <meta name="description" content="빈 배경을 찍고, 내 모습은 숨긴 채 마크 IV 슈트를 착용해 보세요.">
+  <title>AVENBOOM · IRON MAN</title>
+  <meta name="description" content="빈 배경을 찍고, 내 모습은 숨긴 채 아이언맨 슈트를 착용해 보세요.">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Avenboom · 마크 IV 슈트 착용">
-  <meta property="og:description" content="빈 배경을 찍고, 내 모습은 숨긴 채 마크 IV 슈트를 착용해 보세요.">
-  <meta property="og:image" content="https://michgajgo.github.io/avenboom/og-suit.jpg">
+  <meta property="og:title" content="Avenboom · 아이언맨 슈트 착용">
+  <meta property="og:description" content="빈 배경을 찍고, 내 모습은 숨긴 채 아이언맨 슈트를 착용해 보세요.">
+  <meta property="og:image" content="https://michgajgo.github.io/avenboom/og-armor.jpg">
   <meta property="og:url" content="https://michgajgo.github.io/avenboom/">
   <meta property="og:locale" content="ko_KR">
   <link rel="icon" href="data:,">
@@ -22,14 +22,15 @@
     video,#background{object-fit:cover;transform:scaleX(-1);visibility:hidden}
     .live:not(.suited) video,.live.suited #background{visibility:visible}
     #notice{position:absolute;bottom:0;left:0;right:0;margin:auto;color:#f5f6fa;border:0;background:linear-gradient(transparent,rgba(0,0,0,.84));padding:64px 1em max(25px,env(safe-area-inset-bottom));cursor:pointer;font:500 14px/1.7 system-ui,sans-serif;text-shadow:0 1px 3px black;white-space:pre-line}
+    body:not(.lost) #more,.suited #more{display:none}
     #more{position:absolute;top:max(12px,env(safe-area-inset-top));right:14px;z-index:2;color:#fff;font:500 13px system-ui,sans-serif;text-decoration:none;padding:8px 12px;border-radius:8px;background:rgba(5,8,14,.45);touch-action:auto}
     #room{position:absolute;left:0;right:0;bottom:max(14px,env(safe-area-inset-bottom));display:none;flex-direction:column;align-items:center;gap:8px;padding:0 16px;font:500 14px/1.5 system-ui,sans-serif;color:#fff;text-align:center;word-break:keep-all;pointer-events:none;z-index:2}
     .live #room:not([hidden]){display:flex}
-    #hint{margin:0;padding:4px 10px;border-radius:6px;background:#151820;color:#fff}
-    #plate,#exit{pointer-events:auto;touch-action:manipulation;min-height:44px;padding:0 20px;border:0;border-radius:22px;background:#fff;color:#14161c;font:600 15px system-ui,sans-serif;cursor:pointer}
+    #hint{max-width:27em;margin:0;padding:9px 16px;border-radius:16px;background:#07090fc7;color:#fff;backdrop-filter:blur(14px)}
+    #plate,#exit{pointer-events:auto;touch-action:manipulation;min-height:44px;padding:0 20px;border:0;border-radius:22px;background:#111822c9;color:#fff;font:600 15px system-ui,sans-serif;cursor:pointer}
     #exit{display:none;position:absolute;z-index:2;right:max(14px,env(safe-area-inset-right));bottom:max(14px,env(safe-area-inset-bottom));background:#151820;color:#fff}
-    .live.suited #exit{display:block}
-    #plate:hover{background:#e9eff5}
+    .live.suited.lost #exit{display:block}
+    #plate:hover{background:#181f2c}
     #exit:hover{background:#303744}
     button:focus-visible,a:focus-visible{outline:3px solid #77dcff;outline-offset:3px}
   </style>

@@ -9,8 +9,10 @@ self.onmessage=async({data})=>{
     }else{
       const result=detector.detect(data.input,data.t)
       // Only the exact frame checked for people may become a background photo.
-      result.snapshot=data.input
-      self.postMessage({result},{transfer:[data.input]})
+      if(data.capture&&result.checked&&!result.hands.length&&!result.pose.length&&!result.face.length){
+        result.snapshot=data.input
+        self.postMessage({result},{transfer:[data.input]})
+      }else self.postMessage({result})
     }
   }catch(e){
     self.postMessage({fault:String(e)})

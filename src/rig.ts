@@ -1,14 +1,14 @@
 import * as T from 'three'
 import type { Dot, Finding } from './vision'
-import { classify, type Mode } from './gesture'
-import { clamp, sides, vec, type Side } from './suit'
+import { classify, pairHands, type Mode } from './gesture.ts'
+import { clamp, sides, smooth, vec, type Side } from './suit.ts'
+
 type Vector=T.Vector3
 const DOWN=vec(0,-1)
 const midpoint=(a:Vector,b:Vector)=>a.clone().lerp(b,.5)
 const delta=(a:Vector,b:Vector)=>b.clone().sub(a)
 const xy=(v:Vector)=>vec(v.x,v.y)
 const rotation=(x=0,y=0,z=0)=>new T.Quaternion().setFromEuler(new T.Euler(x,y,z,'YXZ'))
-const direction=(v:Vector)=>new T.Quaternion().setFromUnitVectors(DOWN,v.normalize())
 const orientation=(right:Vector,up:Vector)=>{
   const y=up.clone().normalize()
   const z=right.clone().cross(y).normalize()
@@ -16,151 +16,169 @@ const orientation=(right:Vector,up:Vector)=>{
   const x=y.clone().cross(z)
   return new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(x,y,z))
 }
+const relative=(parent:T.Quaternion,q:T.Quaternion)=>parent.clone().invert().multiply(q)
+const limit=(q:T.Quaternion,angle:number)=>rotation().rotateTowards(q,angle)
+const angle=(v:Vector)=>v.lengthSq()<1e-7?rotation():rotation().setFromUnitVectors(DOWN,v.normalize())
+const swing=(a:Vector,b:Vector,q:T.Quaternion)=>angle(delta(a,b).applyQuaternion(q.clone().invert()))
+
+// Local rest offsets in tools/panels.py. Only the projection changes size.
+// A plate always follows its parent's socket, even halfway between samples.
+const UPPER=Math.hypot(82,5,315)/492, FORE=Math.hypot(107,53,290)/492
+const THIGH=Math.hypot(46,24,573)/492, SHIN=Math.hypot(32,24,537)/492
+const sizes=[.066,.083,.094,.086,.068]
+type Joint={parent?:string,anchor:Vector,local:T.Quaternion,pos:Vector,q:T.Quaternion,scale:Vector,confidence:number}
 
 export class Frame {
   pressing=false
   pressDepth?:number
   center=vec()
   unit=1
+  tracked={L:false,R:false}
   mode:Record<Side,Mode>={L:'off',R:'off'}
-  bones:Record<string,{pos:Vector,q:T.Quaternion,scale:Vector}>={}
-  add(names:string,pos:Vector,q=rotation(),scale=vec(1,1,1)){
-    for(const name of names.split(' '))this.bones[name]={pos:pos.clone(),q:q.clone(),scale:scale.clone()}
+  bones:Record<string,Joint>={}
+  private uncertain:Record<string,number>={}
+  private candidate?:Frame
+  private blocked?:Frame
+  private resolve(b:Joint){
+    b.pos.copy(b.anchor)
+    b.q.copy(b.local)
+    if(!b.parent)return
+    const parent=this.bones[b.parent]
+    b.pos.applyQuaternion(parent.q).add(parent.pos)
+    b.q.premultiply(parent.q)
   }
-  attach(name:string,bone:string,offset:Vector){
-    const b=this.bones[bone]
-    this.add(name,b.pos.clone().add(offset.multiply(b.scale).applyQuaternion(b.q)),b.q,b.scale)
+  private link(name:string,parent:string|undefined,anchor=vec(),local=rotation(),confidence=1){
+    const joint={parent,anchor,local,pos:vec(),q:rotation(),scale:vec(1,1,1),confidence}
+    this.resolve(joint)
+    return this.bones[name]=joint
   }
-  bone(name:string,a:Vector,b:Vector,length:number,width=1){
-    const v=delta(a,b)
-    this.add(name,a,direction(v.clone()),vec(width,Math.max(.2,v.length()/length),width))
+  body(q:T.Quaternion,waist:T.Quaternion){
+    this.link('Chest',undefined,vec(),q)
+    this.link('Reactor','Chest',vec(0,-91/492,225/492))
+    const twist=limit(relative(q,waist),.46)
+    this.link('Spine','Chest',vec(0,-320/492,15/492),rotation().slerp(twist,.5))
+    this.link('Pelvis','Spine',vec(0,-320/492,15/492),rotation().slerp(twist,.5))
   }
-  body(hip:Vector,q:T.Quaternion,waist:T.Quaternion,width:number){
-    const k=hip.length()/1.4
-    const scale=vec(width,k,1)
-    this.add('Chest PectoralL PectoralR',vec(),q,scale)
-    this.attach('Reactor','Chest',vec(0,-.337,.421))
-    // Keep the emitter round under strong foreshortening.
-    this.bones.Reactor.scale.y=width
-    this.bones.Reactor.scale.z=1.12
-    this.add('Spine Abs0 Abs1 Abs2 Abs3',hip.clone().multiplyScalar(.65/1.4),q.clone().slerp(waist,.32),vec(width*1.08,k,1.055))
-    this.add('Pelvis',hip,waist,vec(width,1,1))
+  head(q:T.Quaternion){
+    const local=relative(this.bones.Chest.q,q)
+    const e=new T.Euler().setFromQuaternion(local,'YXZ')
+    const turn=rotation(clamp(e.x,-.55,.51),clamp(e.y,-1.14,1.14),clamp(e.z,-.48,.48))
+    this.link('Neck','Chest',vec(),rotation().slerp(turn,.18))
+    this.link('Cowl','Neck',vec(0,.548,.094),rotation().slerp(turn,.82))
+    this.link('Visor','Cowl')
   }
-  head(pos:Vector,q:T.Quaternion,size:number){
-    this.add('Cowl Visor',pos,q,vec(size*1.035,size,size*1.03))
-    const neck=pos.clone().add(vec(0,-.16*size,-.015).applyQuaternion(q))
-    this.add('Neck',vec(),direction(neck.clone().negate()),vec(Math.sqrt(size),clamp(neck.length()/.256,.55,2.65),Math.sqrt(size)))
-  }
-  arm(side:Side,a:Vector,b:Vector,c:Vector,thickness:number,palmSize:number){
-    this.bone('Upper'+side,a,b,.74,thickness)
-    const q=this.bones['Upper'+side].q
-    this.add('Shoulder'+side,a,rotation().slerp(q,.54),vec(thickness,thickness,thickness))
-    this.bone('Fore'+side,b,c,.67,Math.max(thickness,palmSize*.83))
-    this.add('Elbow'+side,b,q,vec(thickness,thickness,thickness))
-  }
-  leg(side:Side,a:Vector,b:Vector,c:Vector,q:T.Quaternion,foot:T.Quaternion,thickness:number){
-    this.bone('Thigh'+side,a,b,1.07,thickness)
-    this.bone('Shin'+side,b,c,1.05,thickness)
-    this.add('Knee'+side,b,q,vec(thickness,1,thickness))
-    this.add('Boot'+side,c,foot,vec(thickness,1,thickness))
-  }
-  simpleHand(side:Side,at:Vector,q:T.Quaternion,size:number,curl:number){
+  arm(side:Side,a:Vector,b:Vector,c:Vector,upperConfidence=1,foreConfidence=1){
     const s=side==='L'?-1:1
-    this.add('Palm'+side,at,q,vec(size,size,size))
+    const root=this.bones.Chest.q
+    const rest=rotation(.03,0,.26*s)
+    // Start the swing from an abducted reference. Its opposite points
+    // into the chest rather than straight up, avoiding a roll flip overhead.
+    const reference=rotation(0,0,.94*s)
+    const lift=swing(a,b,root.clone().multiply(reference)).premultiply(reference)
+    const turn=rest.slerp(lift,upperConfidence)
+    const socket=vec(s*266/492,0,0)
+    const upper=this.link('Upper'+side,'Chest',socket,turn,upperConfidence)
+    this.link('Shoulder'+side,'Chest',socket,rotation().slerp(turn,.48),upperConfidence)
+    const fold=limit(swing(b,c,upper.q),2.62)
+    this.link('Fore'+side,'Upper'+side,vec(0,-UPPER),rotation(-.19,0,.06*s).slerp(fold,foreConfidence),foreConfidence)
+    this.link('Elbow'+side,'Fore'+side,vec(),rotation().slerp(this.bones['Fore'+side].local.clone().invert(),.55),foreConfidence)
+  }
+  leg(side:Side,a:Vector,b:Vector,c:Vector,foot:T.Quaternion,upperConfidence=1,lowerConfidence=1){
+    const s=side==='L'?-1:1
+    const hip=this.bones.Pelvis.q
+    const turn=rotation(-.04,0,s*.08).slerp(limit(swing(a,b,hip),2.28),upperConfidence)
+    const thigh=this.link('Thigh'+side,'Pelvis',vec(s*119/492),turn,upperConfidence)
+    const bend=rotation(.08).slerp(limit(swing(b,c,thigh.q),2.37),lowerConfidence)
+    this.link('Shin'+side,'Thigh'+side,vec(0,-THIGH),bend,lowerConfidence)
+    this.link('Knee'+side,'Shin'+side,vec(),rotation().slerp(bend.clone().invert(),.5),lowerConfidence)
+    this.link('Boot'+side,'Shin'+side,vec(0,-SHIN),limit(relative(this.bones['Shin'+side].q,foot),.77),lowerConfidence)
+  }
+  private fingers(side:Side,cloud:Vector[]|null,curl:number){
+    const s=side==='L'?-1:1
     for(let i=0;i<5;i++){
-      const thumb=i===0
-      const point=vec(thumb?-.102*s:(i-2.5)*.057*s,thumb?-.064:-.216,.009)
-      let bend=thumb?.3:.09
-      const spread=thumb?-.64*s:(i-2.5)*.053*s
+      let parent='Palm'+side
+      let start=vec([.14,.153,.065,-.025,-.093][i]*s, i===0?-.09:i===4?-.192:-.214,
+        [.035,-.068,-.078,-.069,-.035][i])
       for(let j=0;j<3;j++){
-        const length=(thumb?.075:[0,.081,.088,.083,.066][i])*[1,.80,.68][j]
-        const offset=point.clone().multiplyScalar(size).applyQuaternion(q).add(at)
-        bend+=curl*(thumb?.34:.82)
-        const turn=rotation(-bend,0,spread)
-        this.add('Finger'+side+(3*i+j),offset,q.clone().multiply(turn),vec(size,size*length/.084,size))
-        point.add(vec(0,-length,0).applyQuaternion(turn))
+        const id='Finger'+side+(i*3+j)
+        const length=sizes[i]*[1,.81,.67][j]
+        const spread=j===0?(i===0?.78:(2.5-i)*.048)*s:0
+        let q=rotation(-.07-curl*(i===0?.31:.79),0,spread)
+        if(cloud){
+          const k=1+4*i+j
+          const v=delta(cloud[k],cloud[k+1]).applyQuaternion(this.bones[parent].q.clone().invert()).normalize()
+          // Keep knuckles hinged toward the palm. A noisy fingertip must
+          // never rotate its plate through the palm or stretch the whole hand.
+          const bend=clamp(Math.atan2(-v.z,-v.y),j===0?-.41:-.12,1.69)
+          const freedom=i===0?.75:j===0?.39:.11
+          q=rotation(bend,0,clamp(Math.asin(clamp(v.x,-1,1)),spread-freedom,spread+freedom))
+        }
+        const joint=this.link(id,parent,start,q,cloud?1:0)
+        joint.scale.y=length/.084
+        start=vec(0,-length)
+        parent=id
       }
     }
   }
-  hand(side:Side,cloud:Vector[],size:number){
-    const wrist=cloud[0]
-    const across=delta(cloud[5],cloud[17]).multiplyScalar(side==='L'?1:-1)
-    const axis=delta(midpoint(cloud[5],cloud[17]),wrist)
-    const q=orientation(across,axis)
-    if(this.mode[side]==='beam' && vec(0,0,1).applyQuaternion(q).z<0)q.multiply(rotation(0,Math.PI))
-    // The palmar emitter must face the lens when the palm faces the lens.
-    this.add('Palm'+side,wrist,q,vec(size,clamp(axis.length()/.212,.6*size,1.25*size),size))
-    for(let i=0;i<5;i++){
-      const first=1+i*4
-      for(let j=0;j<3;j++){
-        this.bone('Finger'+side+(i*3+j),cloud[first+j],cloud[first+j+1],.083,size*(i===0?1.15:i===4?.85:1))
-      }
-    }
+  simpleHand(side:Side,q:T.Quaternion|undefined,curl:number){
+    const rest=rotation(0,side==='L'?Math.PI/2:-Math.PI/2)
+    const local=q?relative(this.bones['Fore'+side].q,q):rest
+    this.link('Palm'+side,'Fore'+side,vec(0,-FORE),local,0)
+    this.fingers(side,null,curl)
+  }
+  hand(side:Side,cloud:Vector[]){
+    const across=delta(cloud[17],cloud[5]).multiplyScalar(side==='L'?-1:1)
+    const axis=delta(midpoint(cloud[5],cloud[17]),cloud[0])
+    const palm=orientation(across,axis)
+    const local=relative(this.bones['Fore'+side].q,palm)
+    // Separate pronation (twist around the forearm) from wrist flexion.
+    const twist=new T.Quaternion(0,local.y,0,local.w).normalize()
+    const bend=limit(local.multiply(twist.clone().invert()),1.36)
+    this.link('Palm'+side,'Fore'+side,vec(0,-FORE),bend.multiply(twist))
+    this.fingers(side,cloud,0)
   }
   copy(){
     const frame=new Frame()
     frame.center.copy(this.center)
     frame.unit=this.unit
+    frame.tracked=this.tracked
     frame.mode=this.mode
     frame.pressing=this.pressing
-    for(const [name,b] of Object.entries(this.bones))frame.add(name,b.pos,b.q,b.scale)
+    for(const [name,b] of Object.entries(this.bones)){
+      frame.link(name,b.parent,b.anchor,b.local.clone(),b.confidence).scale.copy(b.scale)
+    }
     return frame
   }
-  // Use a shared, time-based response for every joint instead of easing each
-  // armor plate independently. Refit both endpoints after interpolation.
   follow(next:Frame,ms:number){
-    const dt=clamp(ms,1,110)
+    const dt=clamp(ms,1,85)
+    // Require a second independent estimate for a sudden front/back swap.
+    // Repeated display frames of one camera sample are not confirmation.
+    if(this.blocked===next)return
+    if(this.bones.Chest.q.angleTo(next.bones.Chest.q)>1.19&&
+       (!this.candidate||this.candidate.bones.Chest.q.angleTo(next.bones.Chest.q)>.57)){
+      this.candidate=this.blocked=next
+      return
+    }
+    this.blocked=undefined
+    this.candidate=next
     const motion=next.center.distanceTo(this.center)/this.unit
-    const gain=1-Math.exp(-dt*(.026+Math.min(.055,motion*.43)))
-    const rotationGain=1-Math.exp(-dt*.026)
+    const gain=1-Math.exp(-dt*(.017+Math.min(.045,motion*.31)))
     this.center.lerp(next.center,gain)
-    this.unit=T.MathUtils.lerp(this.unit,next.unit,gain)
-    const bones=this.bones
-    for(const key in bones){
-      const a=bones[key],b=next.bones[key]
-      a.pos.lerp(b.pos,gain)
-      a.q.slerp(b.q,rotationGain)
-      a.scale.lerp(b.scale,gain)
-    }
-    const chest=bones.Chest,hip=bones.Pelvis.pos
-    const k=hip.length()/1.4
-    chest.scale.y=k
-    for(const key of ['PectoralL','PectoralR']){
-      bones[key].q.copy(chest.q)
-      bones[key].scale.copy(chest.scale)
-      bones[key].pos.copy(chest.pos)
-    }
-    bones.Reactor.pos.set(0,-.337,.421).multiply(chest.scale).applyQuaternion(chest.q).add(chest.pos)
-    bones.Reactor.q.copy(chest.q)
-    for(const key of ['Spine','Abs0','Abs1','Abs2','Abs3']){
-      bones[key].pos.copy(hip).multiplyScalar(.65/1.4)
-      bones[key].scale.y=k
-      bones[key].q.copy(chest.q).slerp(bones.Pelvis.q,.32)
-    }
-    bones.Visor.pos.copy(bones.Cowl.pos)
-    bones.Visor.q.copy(bones.Cowl.q)
-    const v=vec()
-    const connect=(a:string,b:string,length:number)=>{
-      const start=bones[a]
-      v.subVectors(bones[b].pos,start.pos)
-      const l=v.length()
-      if(l<.015)return
-      start.scale.y=l/length
-      start.q.setFromUnitVectors(DOWN,v.normalize())
-    }
-    for(const s of sides){
-      bones['Shoulder'+s].pos.copy(bones['Upper'+s].pos)
-      bones['Elbow'+s].pos.copy(bones['Fore'+s].pos)
-      bones['Knee'+s].pos.copy(bones['Shin'+s].pos)
-      connect('Upper'+s,'Fore'+s,.74)
-      connect('Fore'+s,'Palm'+s,.67)
-      connect('Thigh'+s,'Shin'+s,1.07)
-      connect('Shin'+s,'Boot'+s,1.05)
-      for(let i=0;i<15;i+=3){
-        connect('Finger'+s+i,'Finger'+s+(i+1),.084)
-        connect('Finger'+s+(i+1),'Finger'+s+(i+2),.084)
+    const ratio=clamp(next.unit/this.unit,.75,1.32)
+    this.unit*=1+(ratio-1)*(1-Math.exp(-dt*(.006+Math.min(.015,Math.abs(1-ratio)*.09))))
+    for(const key in this.bones){
+      const a=this.bones[key],b=next.bones[key]
+      const uncertain=b.confidence<.25
+      this.uncertain[key]=uncertain?(this.uncertain[key]??0)+dt:0
+      if(!uncertain||this.uncertain[key]>245){
+        const arc=a.local.angleTo(b.local)
+        const speed=uncertain?.004:.011+Math.min(.021,arc*.045)
+        const cap=key==='Chest'?.0058:key.startsWith('Finger')?.015:.009
+        a.local.rotateTowards(b.local,Math.min(dt*cap,arc*(1-Math.exp(-dt*speed))))
       }
+      this.resolve(a)
     }
+    this.tracked=next.tracked
     this.mode=next.mode
     this.pressing=next.pressing
   }
@@ -181,66 +199,61 @@ export function solve(data:Finding,aspect:number):Frame|null{
   const faceCenter=hasFace?midpoint(face[33],face[263]):vec()
   const z=(i:number)=>-(world[i]?.z||0)/.34
   const raw=hasPose?mark[11].distanceTo(mark[12]):0
-  const yawFactor=hasPose?Math.max(.34,Math.abs(world[12].x-world[11].x)/
-    Math.max(.12,Math.hypot(world[12].x-world[11].x,world[12].z-world[11].z))):1
+  const spanX=hasPose?world[12]?.x-world[11]?.x:1
+  const spanZ=hasPose?world[12]?.z-world[11]?.z:0
+  const yawFactor=Number.isFinite(spanX+spanZ)?Math.abs(spanX)/Math.max(.1,Math.hypot(spanX,spanZ)):1
   const hipMid=hasPose?midpoint(mark[23],mark[24]):vec()
   f.center=hasPose?midpoint(mark[11],mark[12]):xy(faceCenter).add(vec(0,-.51*faceSpan))
   const spineLength=hipMid.distanceTo(f.center)
-  const frontal=raw/yawFactor
-  f.unit=hasPose?T.MathUtils.lerp(frontal,clamp(spineLength/1.46,frontal*.81,frontal*1.34),yawFactor<.71?.78:.31):faceSpan*.88
+  // When shoulders overlap in the image, projected torso length remains
+  // measurable and is independent of yaw. No division by a vanishing span.
+  const vertical=spineLength/1.39
+  const frontal=raw/Math.max(.26,yawFactor)
+  const blend=.73*smooth(yawFactor,.31,.89)
+  f.unit=hasPose?T.MathUtils.lerp(vertical,clamp(frontal,.67*vertical,1.36*vertical),blend):faceSpan*.88
   if(f.unit<.042||!isFinite(f.unit))return null
   if(hasFace&&f.unit<.6*faceSpan&&hasPose&&raw>.3*faceSpan) f.unit=.68*faceSpan
   if(hasPose){
-    f.center.y+=f.unit*clamp((f.unit-.08)*.39,.018,.119)
-    f.unit*=1.05
+    f.center.y+=f.unit*.023
+    f.unit*=1.035
   }
   const unit=f.unit
   const z0=(z(11)+z(12))*.5
   const joints=mark.map((v,i)=>v.sub(f.center).divideScalar(unit).setZ(clamp(z(i)-z0,-1.42,1.69)))
   const transform=(v:Vector)=>xy(v).sub(f.center).divideScalar(unit)
   const hip=hasPose?transform(hipMid):vec(0,-1.4)
-  const confidentHip=hasPose&&(pose[23].visibility??0)>.42
+  const confidentHip=hasPose&&Math.max(pose[23].visibility??1,pose[24].visibility??1)>.42
   hip.x=clamp(hip.x,confidentHip?-.98:-.31,confidentHip?.98:.31)
   hip.y=clamp(hip.y,-1.74,confidentHip?-.69:-1.13)
   hip.z=confidentHip?clamp((z(23)+z(24))*.5-z0,-.56,.48):0
   const right=hasPose?delta(joints[11],joints[12]):vec(1)
-  const front=right.x>=0?1:-1
-  const q=orientation(right,hip.clone().negate())
-  const waist=hasPose&&confidentHip?q.clone().slerp(orientation(delta(joints[23],joints[24]),hip.clone().negate()),.55):q.clone()
-  const width=clamp(right.length()*1.095,1.09,1.22)
-  f.body(hip,q,waist,width)
-  const match=hasFace&&(!hasPose||transform(faceCenter).distanceTo(xy(joints[0]))<.69)
-  if(match){
-    const m=data.rotation
-    const size=clamp((.64*faceSpan+.36*face[10].distanceTo(face[152])/.505)/unit,.89,1.7)
-    const ang=new T.Euler()
-    if(m.length===16)ang.setFromRotationMatrix(new T.Matrix4().fromArray(m),'YXZ')
-    const headQ=rotation(clamp(ang.x-.105,-.74,.78),-ang.y,-ang.z)
-    const center=transform(faceCenter).setZ(.12+clamp(size-1,0,.6)*.3)
-    const shift=vec(0,0,.214*size).applyQuaternion(headQ)
-    center.sub(xy(shift))
-    f.head(center,headQ,size)
-  }else if(hasPose){
-    const eye=midpoint(joints[2],joints[5]), ear=midpoint(joints[7],joints[8])
-    const size=clamp(xy(joints[7]).distanceTo(xy(joints[8]))*2.8,1.11,1.36)
-    const rightEar=delta(joints[7],joints[8])
-    const turn=orientation(rightEar,vec(0,1))
-    const roll=Math.atan2(rightEar.y*front,Math.abs(rightEar.x))
-    turn.multiply(rotation(clamp((eye.y-joints[0].y-.109)*2.1,-.31,.48),0,clamp(roll,-.75,.75)))
-    const center=xy(ear).lerp(xy(eye),.38)
-    center.y+=.036
-    center.z=clamp(ear.z,-.23,.38)
-    f.head(center,turn,size)
+  const up=hip.clone().negate()
+  const hips=hasPose?delta(joints[23],joints[24]):right
+  if(confidentHip&&hips.dot(right)>0)right.lerp(hips.clone().normalize(),.19)
+  if(right.length()<.16&&confidentHip)right.copy(hips)
+  const q=orientation(right,up)
+  const waist=confidentHip&&hips.dot(right)>0?q.clone().slerp(orientation(hips,up),.52):q.clone()
+  f.body(q,waist)
+  const front=vec(0,0,1).applyQuaternion(q).z
+  const match=hasFace&&front>-.08&&(!hasPose||transform(faceCenter).distanceTo(xy(joints[0]))<.69)
+  if(match&&data.rotation.length===16){
+    const ang=new T.Euler().setFromRotationMatrix(new T.Matrix4().fromArray(data.rotation),'YXZ')
+    f.head(rotation(ang.x-.105,-ang.y,-ang.z))
+  }else{
+    const ears=hasPose?delta(joints[7],joints[8]):right
+    const turn=q.clone()
+    if(front>.27&&ears.dot(right)>.12)turn.slerp(orientation(ears,up),.51)
+    f.head(turn)
   }
 
   const clouds=data.hands.map(hand=>hand.map(d=>project(d).sub(f.center).divideScalar(unit)))
   // Fingertips or palm center touching the sternum. When the hand is too
   // small for the hand model, use the pose model's index and thumb tips.
   const core=xy(f.bones.Reactor.pos)
-  const chest=xy(hip).multiplyScalar(.284)
+  const chest=xy(vec(0,-.375,.29).applyQuaternion(q))
   const near=(v:Vector,r:number)=>Math.min(xy(v).distanceTo(core),xy(v).distanceTo(chest))<r
-  f.pressing=clouds.some(c=>[4,8,12,16,20,9].some(i=>near(c[i],.26))) ||
-    hasPose&&[15,16,17,18,19,20,21,22].some(i=>(pose[i].visibility??0)>.34 && near(joints[i],.255))
+  f.pressing=front>.18&&(clouds.some(c=>[4,8,12,16,20,9].some(i=>near(c[i],.26))) ||
+    hasPose&&[15,16,17,18,19,20,21,22].some(i=>(pose[i].visibility??0)>.34 && near(joints[i],.255)))
   if(f.pressing&&hasPose){
     const nearest=[15,16].filter(i=>(pose[i].visibility??0)>.32)
       .sort((a,b)=>xy(joints[a]).distanceTo(core)-xy(joints[b]).distanceTo(core))[0]
@@ -249,55 +262,64 @@ export function solve(data:Finding,aspect:number):Frame|null{
   // Associate hands by distance to both wrists before solving either arm.
   // With a cropped pose the model may put a wrist below the image. Match
   // an otherwise unassigned hand to the nearest shoulder in that case.
-  const matchHand=[-1,-1]
-  const pairs=clouds.flatMap((cloud,j)=>sides.map((_,i)=>{
+  const matchHand=pairHands(clouds.map((cloud,j)=>sides.map((side,i)=>{
     const wrist=joints[15+i]
-    const s=i*2-1
-    const cost=hasPose?xy(cloud[0]).distanceTo(xy(wrist)):Infinity
-    const weak=!hasPose||(pose[15+i].visibility??0)<.61
-    const projected=vec(.51*s,0).applyQuaternion(q)
-    const estimate=.55+xy(cloud[0]).distanceTo(xy(projected))*.44
-    return {j,i,cost:weak?Math.min(cost,estimate):cost,weak}
-  }))
-  for(const pair of pairs.sort((a,b)=>a.cost-b.cost)){
-    if(matchHand[pair.i]<0&&!matchHand.includes(pair.j)&&pair.cost<(pair.weak?1.38:.82)) matchHand[pair.i]=pair.j
-  }
+    const weak=!hasPose||(pose[15+i].visibility??0)<.56
+    const d=hasPose?xy(cloud[0]).distanceTo(xy(wrist)):Infinity
+    const projected=vec(.51*(i*2-1),0).applyQuaternion(q)
+    const estimate=.37+xy(cloud[0]).distanceTo(xy(projected))*.46
+    const wrongHand=data.anatomical?.[j]&&data.anatomical[j]!==side
+    if(!weak&&d>1.04)return Infinity
+    return (weak?Math.min(d,estimate):d)+(wrongHand?(weak?.56:.32):0)
+  })))
   for(const [i,side] of sides.entries()){
     const s=2*i-1
-    const shoulder=vec(.508*s*width,0,0).applyQuaternion(q)
-    if(hasPose)shoulder.lerp(joints[11+i],.24)
+    const shoulder=vec(s*266/492,0,0).applyQuaternion(q)
     const elbow=hasPose?joints[13+i]:shoulder.clone().add(vec(.13*s,-.72))
     const wrist=hasPose?joints[15+i]:elbow.clone().add(vec(0,-.65))
     const pick=matchHand[i]
-    let handSize=1
+    const confidence=(j:number)=>hasPose?smooth(pose[j].visibility??1,.18,.64):0
     if(pick>=0){
       const cloud=clouds[pick]
       const c=cloud[0]
-      handSize=clamp(c.distanceTo(cloud[9])/.224,.78,2.42)
+      const length=c.distanceTo(cloud[9])/.224
+      const breadth=cloud[5].distanceTo(cloud[17])/.181
+      const handSize=clamp(.56*length+.44*breadth,.74,2.32)
+      f.tracked[side]=true
       wrist.x=c.x;wrist.y=c.y
-      wrist.z=Math.max(wrist.z,clamp((handSize-1)*1.1,-.18,1.4))
-      if(wrist.y>-.32)wrist.z=Math.max(wrist.z,.66)
+      const toward=clamp((handSize-1)*1.1,-.18,1.4)
+      if(front>.2||!hasPose){
+        wrist.z=Math.max(wrist.z,toward,.62*smooth(wrist.y,-.66,-.21))
+      }
       const dz=wrist.z-c.z
       cloud.forEach(v=>v.z+=dz)
-      f.mode[side]=classify(data.hands[pick],aspect,wrist.y>-.39||wrist.y>elbow.y+.06)
-      f.hand(side,cloud,handSize)
-    }else{
-      let palm=direction(delta(elbow,wrist))
-      if(hasPose&&(pose[19+i].visibility??0)>.4){
-        const fingers=midpoint(joints[19+i],joints[17+i])
-        if(fingers.distanceTo(wrist)>.08)palm=direction(delta(wrist,fingers))
-      }
-      palm.multiply(rotation(0,s*1.12,0))
-      f.simpleHand(side,wrist,palm,1,.45)
+      f.mode[side]=classify(data.hands[pick],aspect,wrist.y>-.39||wrist.y>elbow.y+.06,side)
     }
     if(pick>=0&&(!hasPose||(pose[13+i].visibility??0)<.45)){
-      const projected=midpoint(shoulder,wrist).add(vec(s*.27,-.43,-.12))
+      const projected=midpoint(shoulder,wrist).add(vec(s*.27,-.43,-.12).applyQuaternion(q))
       elbow.lerp(projected,.85)
     }
-    if(wrist.z>.54 && wrist.y>-.49)elbow.z=Math.max(elbow.z,.23)
-    f.arm(side,shoulder,elbow,wrist,clamp(1.08+elbow.z*.13,1.075,1.3),handSize)
+    if(pick>=0){
+      // Two-link IK. Keep the observed elbow as the pole and move the
+      // wrist only if the target is outside the reachable annulus.
+      const axis=delta(shoulder,wrist)
+      const length=clamp(axis.length(),.37,UPPER+FORE-.001)
+      if(axis.lengthSq()>.001){
+        axis.normalize()
+        const along=(UPPER*UPPER-FORE*FORE+length*length)/(2*length)
+        const radius=Math.sqrt(Math.max(0,UPPER*UPPER-along*along))
+        const pole=delta(shoulder,elbow).projectOnPlane(axis)
+        const rest=vec(.22*s,-.84,-.34).applyQuaternion(q).projectOnPlane(axis)
+        if(pole.length()<.19)pole.lerp(rest,1-smooth(pole.length(),.02,.19))
+        elbow.copy(shoulder).addScaledVector(axis,along).addScaledVector(pole.normalize(),radius)
+        wrist.copy(shoulder).addScaledVector(axis,length)
+      }
+    }
+    f.arm(side,shoulder,elbow,wrist,pick>=0?1:confidence(13+i),pick>=0?1:confidence(15+i))
+    if(pick>=0)f.hand(side,clouds[pick])
+    else f.simpleHand(side,undefined,.36)
 
-    const thigh=hip.clone().add(vec(s*.226*width,0).applyQuaternion(waist))
+    const thigh=hip.clone().add(vec(s*119/492,0).applyQuaternion(waist))
     if(hasPose&&confidentHip)thigh.lerp(joints[23+i],.39)
     const knee=hasPose?joints[25+i]:thigh.clone().add(vec(0,-1.07))
     const ankle=hasPose?joints[27+i]:knee.clone().add(vec(0,-1.05))
@@ -311,7 +333,7 @@ export function solve(data:Finding,aspect:number):Frame|null{
       ankle.x+=clamp(sole.x-ankle.x,-.158,.158)*.44
       ankle.y=Math.min(ankle.y,Math.max(ankle.y-.16,sole.y+.164))
     }
-    f.leg(side,thigh,knee,ankle,waist,foot,1.105)
+    f.leg(side,thigh,knee,ankle,foot,confidence(25+i),confidence(27+i))
   }
   return f
 }
@@ -321,18 +343,17 @@ export function studio(t:number,yaw:number){
   const q=rotation(0,yaw,0)
   const local=(v:Vector)=>v.applyQuaternion(q)
   const breath=Math.sin(t*1.95)
-  f.body(vec(0,-1.394-.009*breath),q,q,1)
-  f.head(local(vec(.01,.376+.009*breath,.062)),q.clone().multiply(rotation(.036+.031*Math.sin(.8*t),-.09+Math.sin(t*.51)*.145,-.022)),1)
+  f.body(q,q)
+  f.head(q.clone().multiply(rotation(.036+.031*Math.sin(.8*t),-.09+Math.sin(t*.51)*.145,-.022)))
   for(const side of sides){
     const s=side==='L'?-1:1
     const a=local(vec(s*.515,.008*breath,0))
     const b=local(vec(s*.693,-.71,-.068))
     const c=local(vec(s*.753,-1.322+s*.032,.242+s*.033))
     f.arm(side,a,b,c,1,1)
-    f.bones['Shoulder'+side].q.premultiply(q)
-    f.simpleHand(side,c,q.clone().multiply(rotation(-.2,-s*1.32,0)),1,.54)
+    f.simpleHand(side,q.clone().multiply(rotation(-.2,-s*1.32,0)),.54)
     f.leg(side,local(vec(s*.233,-1.403)),local(vec(s*.319,-2.465,.068)),
-      local(vec(s*.425,-3.506,-.073)),q,q.clone().multiply(rotation(0,.156*s)),1)
+      local(vec(s*.425,-3.506,-.073)),q.clone().multiply(rotation(0,.156*s)),1)
   }
   return f
 }

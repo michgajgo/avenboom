@@ -173,6 +173,41 @@ def guard(rows,mat,side=1,th=.012,bv=.002,n=10,ex=.9):
         rings.append(ring)
     skin(rings,mat,th*side,bv)
 
+def reactor_disc():
+    def disk(r,z,m,h=.006):
+        cyl((0,0,z),(0,0,1),r,h,m,min(.002,h*.27),64)
+    for r,z,m,h in [
+        (.177,-.003,'Crimson',.07),(.166,.031,'Candy',.025),(.153,.043,'Wine',.012),
+        (.143,.047,'Steel',.01),(.136,.051,'Gap',.009),(.124,.054,'Titanium',.008),
+        (.119,.059,'Plasma',.007),(.115,.062,'Steel',.005),(.108,.065,'Arc',.005),
+        (.061,.068,'Plasma',.004),(.056,.070,'Titanium',.004),(.052,.073,'Steel',.004)]:
+        disk(r,z,m,h)
+    for i in range(36):
+        a=i*pi/18
+        def polar(r,z):return (r*sin(a),r*cos(a),z)
+        strip([polar(.126,.059),polar(.135,.059)],.002,'Bronze',6)
+        if i%6==0:
+            strip([polar(.146,.052),polar(.17,.041)],.004,'Gap')
+            cyl(polar(.158,.052),(0,0,1),.004,.004,'Titanium',0,8)
+    for j in range(-4,5):
+        for k in range(-5,6):
+            x=(k+(j%2)*.5)*.0098;y=.009*j
+            if x*x+y*y<.00217:cyl((x,y,.075),(0,0,1),.00335,.001,'Plasma',0,6)
+
+# Export the independent attachments without any legacy suit geometry.
+if '--kit' in sys.argv:
+    from runpy import run_path
+    root=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    run_path(os.path.join(root, 'tools', 'attachments.py'),init_globals=globals())
+    start('Trigger',(0,-.35,.38))
+    reactor_disc()
+    for name,obs in groups.items():
+        with bpy.context.temp_override(active_object=obs[0],selected_editable_objects=obs):
+            bpy.ops.object.join()
+    bpy.ops.export_scene.gltf(filepath=os.path.join(root,'public','armor','kit.glb'),
+        export_format='GLB',export_yup=True,export_animations=False,export_texcoords=False)
+    sys.exit(0)
+
 # Helmet: contiguous brow, inset optics, cheek break, jaw and temple mechanisms.
 head=(0,.367,.048)
 start('Cowl',head)
@@ -380,25 +415,7 @@ for s,side in [(-1,'L'),(1,'R')]:
 # The arc chamber: stepped outer ferrule, bayonet locks, coil, quartz
 # light-guide rings and a perforated center disc.
 start('Reactor',(0,-.337,.421))
-def disk(r,z,m,h=.006):
-    cyl((0,0,z),(0,0,1),r,h,m,min(.002,h*.27),64)
-for r,z,m,h in [
-    (.177,-.003,'Crimson',.07),(.166,.031,'Candy',.025),(.153,.043,'Wine',.012),
-    (.143,.047,'Steel',.01),(.136,.051,'Gap',.009),(.124,.054,'Titanium',.008),
-    (.119,.059,'Plasma',.007),(.115,.062,'Steel',.005),(.108,.065,'Arc',.005),
-    (.061,.068,'Plasma',.004),(.056,.070,'Titanium',.004),(.052,.073,'Steel',.004)]:
-    disk(r,z,m,h)
-for i in range(36):
-    a=i*pi/18
-    def polar(r,z):return (r*sin(a),r*cos(a),z)
-    strip([polar(.126,.059),polar(.135,.059)],.002,'Bronze',6)
-    if i%6==0:
-        strip([polar(.146,.052),polar(.17,.041)],.004,'Gap')
-        cyl(polar(.158,.052),(0,0,1),.004,.004,'Titanium',0,8)
-for j in range(-4,5):
-    for k in range(-5,6):
-        x=(k+(j%2)*.5)*.0098;y=.009*j
-        if x*x+y*y<.00217:cyl((x,y,.075),(0,0,1),.00335,.001,'Plasma',0,6)
+reactor_disc()
 
 # Moving abdominal lames
 start('Spine',(0,-.65,0))

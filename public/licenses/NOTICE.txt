@@ -14,3 +14,25 @@ Iron Man is a Marvel character. This is an unofficial fan project. No affiliatio
 Poly Haven CC0 assets (https://polyhaven.com/license)
 Studio Small 09 by Sergej Majboroda, https://polyhaven.com/a/studio_small_09
 Metal Plate by Rob Tuytel, https://polyhaven.com/a/metal_plate
+
+Avenboom camera armor and social preview (noncommercial adaptations)
+
+Iron Man by Grant Riley (https://sketchfab.com/grandriley)
+https://sketchfab.com/3d-models/iron-man-69dde1ad49e94852984e3d83928efd65
+CC BY-NC 4.0 https://creativecommons.org/licenses/by-nc/4.0/
+Changes include removal of the original helmet, separation into articulated panels,
+new joint origins, neutral limb orientations and converted PBR texture maps.
+
+Iron Man Helmet by Ashwani-Tyagi (https://sketchfab.com/Ashwani-Tyagi)
+https://sketchfab.com/3d-models/iron-man-helmet-4cb973027cfb430d8d815531dfad65fd
+CC BY-NC 4.0 https://creativecommons.org/licenses/by-nc/4.0/
+Changes include Blender transform baking, visor separation, resizing, new
+mounting point and conversion of the specular/glossiness textures.
+
+The resulting armor/suit.glb, armor/body*.webp, armor/mask*.webp and
+og-armor.jpg are made available under CC BY-NC 4.0. The source artists
+are not affiliated with this project.
+
+Rigging reference only, not included in the distribution:
+Iron Man Rig by Darth Iron (https://sketchfab.com/DarthIron)
+https://sketchfab.com/3d-models/iron-man-rig-a921a8cac309424e939aee1d31fa28c0

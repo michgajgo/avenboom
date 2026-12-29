@@ -22,8 +22,8 @@ export class Backdrop {
   private say(text:string){if(this.hint.textContent!==text)this.hint.textContent=text}
   private finish(){
     this.since=this.empty=this.frames=0
-    this.button.textContent=this.saved?'배경 다시 찍기':'배경 먼저 찍기'
-    this.say(this.saved?'배경을 찍었어요. 화면에 들어와 가슴 불빛을 두 번 눌러 주세요.':'휴대폰을 세워 두고, 슈트를 입기 전에 빈 배경부터 찍어 주세요.')
+    this.button.textContent=this.saved?'배경 다시 찍기':'5초 타이머'
+    this.say(this.saved?'준비됐어요. 화면에 들어와 가슴의 원형 리액터를 두 번 톡톡 눌러 주세요.':'카메라를 고정하고 잠시 화면 밖으로 나가세요. 빈 배경을 자동으로 찍어요.')
   }
   toggle(now:number){
     if(this.since){this.finish();return}
@@ -33,17 +33,17 @@ export class Backdrop {
     this.say('화면 밖으로 나가 주세요. 5초 뒤에 촬영해요.')
   }
   see(input:ImageBitmap|HTMLVideoElement,nobody:boolean,now:number){
-    if(!this.since)return
-    const left=Math.ceil((this.since+5000-now)/1000)
+    if(this.ready)return
+    const left=this.since?Math.ceil((this.since+5000-now)/1000):0
     if(left>0){this.say(`화면 밖으로 나가 주세요. ${left}초 뒤에 촬영해요.`);return}
     if(!nobody){
       this.empty=this.frames=0
-      this.say('사람이 보여요. 화면 밖으로 완전히 나가 주세요.')
+      this.say('카메라를 고정하고 잠시 화면 밖으로 나가세요. 빈 배경을 자동으로 찍어요.')
       return
     }
     this.empty||=now
     this.frames++
-    if(now-this.empty<700||this.frames<3){this.say('빈 배경을 찍고 있어요.');return}
+    if(now-this.empty<(this.since?700:1100)||this.frames<3){this.say('빈 배경을 찍고 있어요.');return}
     const width=input instanceof HTMLVideoElement?input.videoWidth:input.width
     const height=input instanceof HTMLVideoElement?input.videoHeight:input.height
     if(!width||!height)return
