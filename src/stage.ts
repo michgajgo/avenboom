@@ -21,8 +21,7 @@ export class Stage {
   private seen=0
   private missing=false
   private sequence=new Sequence()
-  private pressed=false
-  private tapAnchor?:T.Vector3
+  private press?:T.Vector3
   private enhanced=false
   private permitHD=false
   private beacon?:T.Vector3
@@ -71,35 +70,43 @@ export class Stage {
     const low=cpu||memory<4
     return new Stage(renderer,await loadSuit(low),cpu,low)
   }
+  private onCore(x:number,y:number){
+    const hub=this.beacon
+    return !!hub&&!this.missing&&this.calibrated&&Math.hypot(hub.x-x,hub.y-y)<=hub.z
+  }
   hit(x:number,y:number,time=performance.now()){
     this.sound.unlock()
-    if(this.pressed)return
-    const hub=this.beacon
-    const first=this.tapAnchor
-    const repeat=first&&time>=first.z&&time-first.z<=890&&Math.hypot(x-first.x,y-first.y)<54
-    if(hub&&(Math.hypot(hub.x-x,hub.y-y)<=hub.z||repeat)){
-      this.tapAnchor=vec(x,y,time)
-      this.pressed=true
-      if(this.calibrated)this.sequence.tap(time)
+    if(this.press)return
+    if(this.onCore(x,y)){
+      this.press=vec(x,y,time)
       return
     }
+    this.sequence.cancelScreen()
     this.pointer=new T.Vector2(x/innerWidth,y/innerHeight)
   }
   move(x:number,y:number){
+    if(this.press&&Math.hypot(x-this.press.x,y-this.press.y)>18)this.cancel()
     this.pointer?.set(x/innerWidth,y/innerHeight)
   }
+  finish(x:number,y:number,time:number){
+    const p=this.press
+    if(p){
+      if(time>=p.z&&time-p.z<430&&Math.hypot(x-p.x,y-p.y)<=18&&this.onCore(x,y))this.sequence.tap(time)
+      else this.sequence.cancelScreen()
+    }
+    this.release()
+  }
+  cancel(){this.sequence.clearTouches();this.release()}
   get worn(){return this.sequence.at(performance.now())>=0}
-  keyTap(){this.sound.unlock();if(this.beacon&&this.calibrated)this.sequence.tap(performance.now())}
   get locked(){return this.worn?this.subject:0}
   endWear(){
     this.visor=false;this.lid=0;this.previous=-1;this.pulse=-Infinity
     this.sequence=new Sequence()
-    this.tapAnchor=undefined
     this.sound.at(-1)
     this.effects.reset()
     this.release()
   }
-  release(){this.pointer=undefined;this.pressed=false}
+  release(){this.pointer=undefined;this.press=undefined}
   reset(){
     this.frame=undefined
     this.target=undefined
@@ -114,10 +121,11 @@ export class Stage {
   }
   receive(f:Frame|null,t:number,now=performance.now(),data?:Finding,aspect=1){
     if(data?.empty&&data.snapshot&&!this.worn){
-      this.composite.capture(data.snapshot,aspect);this.missing=true;return
+      this.cancel();this.composite.capture(data.snapshot,aspect);this.missing=true;return
     }
     if(!f||data&&this.locked&&this.subject!==data.id){
       if(data?.snapshot&&'close' in data.snapshot)data.snapshot.close()
+      this.cancel()
       this.missing=true
       return
     }
@@ -130,6 +138,7 @@ export class Stage {
       if(data.id!==this.subject){this.frame=undefined;this.subject=data.id}
     }
     if(!this.frame||(this.sequence.at(now)<0&&now-this.seen>(this.missing?2600:7000))){
+      this.release()
       this.frame=f.copy()
       this.sequence=new Sequence()
       this.effects.reset()
@@ -139,7 +148,10 @@ export class Stage {
       this.suit.enhance()
     }
     this.target=f
-    if(this.calibrated)this.sequence.contact(f.pressing,t,f.pressDepth)
+    if(this.calibrated){
+      this.sequence.contact('L',f.contacts.L,t)
+      this.sequence.contact('R',f.contacts.R,t)
+    }
     this.missing=false
     this.seen=now
   }
@@ -209,7 +221,7 @@ export class Stage {
       this.camera.updateProjectionMatrix()
     }
     const facing=vec(0,0,1).applyQuaternion(f.bones.Cowl.q).z
-    this.composite.show(video?age:-1,this.missing||facing<.18?0:this.lid*smooth(age,2.75,3.13))
+    this.composite.show(video?age:-1,facing<.18?0:this.lid*smooth(age,2.75,3.13),f)
     for(const [name,bone] of Object.entries(f.bones)){
       const p=this.suit.parts[name]
       p.visible=age>=0
@@ -237,25 +249,23 @@ export class Stage {
     this.sound.at(video?age:-1)
     const {Trigger:disc,Reactor:reactor}=this.suit.parts
     disc.visible=age<.72
-    const dock=smooth(age,0,.46)
     disc.quaternion.copy(reactor.quaternion)
-    disc.position.set(0,-.375,.29).applyQuaternion(reactor.quaternion).lerp(reactor.position,dock)
+    disc.position.copy(reactor.position)
     disc.scale.setScalar((.86+.06*this.sequence.flash(t))*(1-smooth(age,.41,.72)))
     if(age>=0&&age<.46){
-      reactor.position.copy(disc.position)
       reactor.scale.multiplyScalar(.01+.99*smooth(age,.16,.44))
     }
     const active=age<0?disc:reactor
     const core=vec(0,0,.071*active.scale.z).applyQuaternion(active.quaternion).add(active.position)
 
     this.beacon=video?vec((core.x-this.camera.left)*innerWidth/width,(this.camera.top-core.y)*innerHeight/height,
-      Math.max(43,Math.min(.30*innerHeight/height,Math.min(innerWidth,innerHeight)*.26))):undefined
+      Math.max(22,.15*active.scale.x*innerHeight/height)):undefined
     this.suit.sync(age>=0)
     const paint=this.suit.paint
     paint.uniforms.deployment.value=age
     paint.uniforms.eyePower.value=(1-this.lid)*smooth(age,4.05,SEALED)
     paint.uniforms.power.value=(age<0?.83+.08*Math.sin(t*.004):.73+.27*smooth(age,.18,.54))+.72*this.sequence.flash(t)
-    const touch=this.pointer&&!this.pressed?vec(this.camera.left+width*this.pointer.x,this.camera.top-height*this.pointer.y):null
+    const touch=this.pointer&&!this.press?vec(this.camera.left+width*this.pointer.x,this.camera.top-height*this.pointer.y):null
     this.effects.render(f,t,age,touch,Math.hypot(height,width)*1.38,this.reduce?0:presets[this.quality].particles,this.lid,flash)
     this.renderer.render(this.scene,this.camera)
     if(video instanceof HTMLVideoElement&&this.suit.paint.uniforms.economy.value){

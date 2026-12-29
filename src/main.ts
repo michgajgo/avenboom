@@ -1,3 +1,4 @@
+import {MaskVoice} from './voice'
 import type {Stage} from './stage'
 import type {Tracking} from './track'
 
@@ -53,6 +54,18 @@ video.addEventListener('resize',layout)
 doc.addEventListener('pointerdown',wake,true)
 doc.addEventListener('keydown',wake,true)
 doc.addEventListener('focusin',wake)
+const mic=document.querySelector<HTMLButtonElement>('#mic')!
+let voiceHint='',voiceHintUntil=0
+const voice=new MaskVoice((state,message)=>{
+  mic.setAttribute('aria-pressed',String(state!=='off'))
+  mic.textContent=state==='off'?'음성 켜기':state==='loading'?'준비 취소':'음성 끄기'
+  voiceHint=message
+  voiceHintUntil=performance.now()+3800
+  if(message)wake()
+},open=>{
+  if(stage?.sealed&&haveBody&&live&&!document.hidden)stage.visor=open
+})
+mic.onclick=()=>void voice.toggle()
 let tracking:Tracking|undefined
 let stream:MediaStream|undefined
 let live=false,paused=false,failed=false
@@ -69,6 +82,8 @@ function alertOnly(message:string,action:()=>void){
 
 function stop(){
   ++sequence
+  voice.stop()
+  mic.hidden=true
   live=false
   document.body.classList.remove('live','suited','lost')
   lastPresence=-Infinity
@@ -98,18 +113,19 @@ async function run(id:number){
   }
   if(id!==sequence)return
   live=true
+  mic.hidden=false
   notice.hidden=true
   document.body.classList.add('live')
   try{
     const [{Tracking},{solve}]=await Promise.all([import('./track'),import('./rig'),ready])
     if(id!==sequence||!stage)return
-    tracking=new Tracking(video,data=>{
+    tracking=new Tracking(video,(data,exposure)=>{
       if(id!==sequence||!stage||!video.videoWidth){
         if(data.snapshot&&'close' in data.snapshot)data.snapshot.close()
         return
       }
       const w=video.videoWidth,h=video.videoHeight
-      const frame=solve(data,w/h)
+      const frame=solve(data,w/h,exposure)
       const now=performance.now()
       haveBody=!!frame&&(!stage.locked||stage.locked===data.id)
       if(haveBody)lastPresence=now
@@ -165,9 +181,11 @@ const ready=import('./stage').then(({Stage})=>Stage.create(canvas)).then(created
         quality.options[0].text='자동 · '+({Ultra:'Ultra',Balanced:'균형',Saver:'절약'})[current]
       }
       visor.hidden=!suited||!created.sealed||lost
+      voice.listen(!visor.hidden)
       const label=created.visor?'바이저 닫기':'바이저 열기'
       if(visor.textContent!==label)visor.textContent=label
-      const next=!live||suited?'':haveBody?'가슴 리액터를 두 번 누르세요':'카메라에 상체를 비춰 주세요'
+      const next=voiceHint&&t<voiceHintUntil?voiceHint:
+        !live||suited?'':haveBody?'가슴 리액터 중앙을 두 번 두드리세요':'카메라에 상체를 비춰 주세요'
       if(next!==status){status=next;tip.textContent=next}
       if(live||!notice.hidden)created.draw(t,live?video:null)
     }
@@ -177,23 +195,24 @@ const ready=import('./stage').then(({Stage})=>Stage.create(canvas)).then(created
 }).catch(onFailure)
 
 window.addEventListener('pointerdown',event=>{
-  if((event.target as HTMLElement).closest?.('button,a,select,label')||!event.isPrimary)return
+  if(!event.isPrimary||event.button!==0){stage?.cancel();return}
+  if((event.target as HTMLElement).closest?.('button,a,select,label')){stage?.cancel();return}
   const time=event.timeStamp
   stage?.hit(event.clientX,event.clientY,time>0&&time<1e12?time:performance.now())
 })
 window.addEventListener('pointermove',event=>{
   if(event.buttons&&event.isPrimary)stage?.move(event.clientX,event.clientY)
 })
-window.addEventListener('keydown',event=>{
-  if(event.code==='Space'&&!event.repeat&&event.target===document.body&&live&&haveBody){
-    event.preventDefault();stage?.keyTap()
-  }
+window.addEventListener('pointerup',event=>{
+  if(!event.isPrimary)return
+  const time=event.timeStamp
+  stage?.finish(event.clientX,event.clientY,time>0&&time<1e12?time:performance.now())
 })
-for(const event of ['pointerup','pointercancel','blur'])window.addEventListener(event,()=>stage?.release())
+for(const event of ['pointercancel','blur'])window.addEventListener(event,()=>stage?.cancel())
 canvas.addEventListener('webglcontextlost',event=>{event.preventDefault();onFailure('Context lost')})
 window.addEventListener('pagehide',()=>{paused=true;stop()})
 window.addEventListener('pageshow',event=>{if(event.persisted){paused=false;void start()}})
 document.addEventListener('visibilitychange',()=>{
   if(!document.hidden&&live&&video.paused)void video.play().catch(disconnected)
-  if(document.hidden)stage?.release()
+  if(document.hidden){voice.stop();stage?.cancel()}
 })

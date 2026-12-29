@@ -37,10 +37,19 @@ with sync_playwright() as pw:
         page.wait_for_timeout(4000)
         page.click('#fullscreen')
         page.wait_for_function('!!document.fullscreenElement')
-        page.evaluate('document.activeElement.blur()')
-        page.keyboard.press('Space')
-        page.wait_for_timeout(120)
-        page.keyboard.press('Space')
+        # Read the projected reactor for this camera fixture without
+        # introducing a keyboard or debug activation path in the app.
+        page.evaluate('''async()=>{
+            const {Stage}=await import('/src/stage.ts')
+            const draw=Stage.prototype.draw
+            Stage.prototype.draw=function(...args){
+                draw.apply(this,args)
+                if(this.beacon)window.hub=this.beacon.toArray()
+            }
+        }''')
+        page.wait_for_function('window.hub')
+        x,y,r=page.evaluate('window.hub')
+        page.mouse.dblclick(x,y,delay=85)
         page.wait_for_function('!document.querySelector("#visor").hidden')
         page.wait_for_function('getComputedStyle(document.querySelector("#controls")).opacity==="0"')
         page.screenshot(path=out/'fullscreen.png')

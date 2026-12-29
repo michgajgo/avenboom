@@ -156,3 +156,27 @@ test('each Mark 50 triangle has a rigid latch and normalized shading normals',()
   }
   assert.ok(sockets.size>300,sockets.size)
 })
+
+test('resolve the same fresh fingertip on the tracked reactor, not the wrist alone',()=>{
+  const data=sample(0), f=solve(data,aspect)
+  const p=f.bones.Reactor.pos.clone().multiplyScalar(f.unit).add(f.center)
+  const core={x:.5-p.x/aspect,y:.5-p.y,z:0,visibility:.99}
+  const wrist={...core,x:core.x+.28*f.unit/aspect}
+  data.pose[15]=wrist
+  data.world[15].z=-.14
+  data.hands=[Array.from({length:21},()=>({...wrist}))]
+  data.anatomical=['L']
+  data.hands[0][8]=core
+  const exact=solve(data,aspect)
+  assert.ok(exact.contacts.L.distance<.001)
+  assert.equal(exact.pressing,true)
+  data.handsFresh=false
+  assert.equal(solve(data,aspect).contacts.L,undefined)
+  data.handsFresh=true
+  data.world[15].z=-.57
+  assert.equal(solve(data,aspect).contacts.L,undefined)
+  data.world[15].z=-.13
+  data.hands[0][8]=wrist
+  data.hands[0][0]=data.pose[15]=core
+  assert.ok(solve(data,aspect).contacts.L.distance>.22)
+})

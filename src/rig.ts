@@ -1,5 +1,6 @@
 import * as T from 'three'
 import type { Dot, Finding } from './vision'
+import type {Touch} from './sequence'
 import type {Fit} from './wearer'
 import { classify, pairHands, type Mode } from './gesture.ts'
 import { clamp, sides, smooth, vec, type Side } from './suit.ts'
@@ -63,7 +64,7 @@ export class Frame {
   scaleTrust=1
   private velocities:Record<string,number>={}
   pressing=false
-  pressDepth?:number
+  contacts:Partial<Record<Side,Touch>>={}
   center=vec()
   unit=1
   tracked={L:false,R:false}
@@ -245,7 +246,7 @@ export class Frame {
 
 // All projected coordinates are in video-height units, with the selfie mirror
 // applied exactly once. World landmarks supply the missing depth component.
-export function solve(data:Finding,aspect:number):Frame|null{
+export function solve(data:Finding,aspect:number,exposure:Finding=data):Frame|null{
   const project=(p:Dot)=>vec((.5-p.x)*aspect,.5-p.y,-p.z*aspect)
   const pose=data.pose, world=data.world
   const f=new Frame()
@@ -310,18 +311,12 @@ export function solve(data:Finding,aspect:number):Frame|null{
   }
 
   const clouds=data.hands.map(hand=>hand.map(d=>project(d).sub(f.center).divideScalar(unit)))
-  // Fingertips or palm center touching the sternum. When the hand is too
-  // small for the hand model, use the pose model's index and thumb tips.
+  // Use the same reactor position before and after assembly. The raw
+  // exposure preserves short knocks which the display filters smooth away.
   const core=xy(f.bones.Reactor.pos)
-  const chest=xy(vec(0,-.375,.29).applyQuaternion(q))
-  const near=(v:Vector,r:number)=>Math.min(xy(v).distanceTo(core),xy(v).distanceTo(chest))<r
-  f.pressing=front>.18&&(clouds.some(c=>[4,8,12,16,20,9].some(i=>near(c[i],.26))) ||
-    hasPose&&[15,16,17,18,19,20,21,22].some(i=>(pose[i].visibility??0)>.34 && near(joints[i],.255)))
-  if(f.pressing&&hasPose){
-    const nearest=[15,16].filter(i=>(pose[i].visibility??0)>.32)
-      .sort((a,b)=>xy(joints[a]).distanceTo(core)-xy(joints[b]).distanceTo(core))[0]
-    if(nearest!=null&&near(joints[nearest],.62)) f.pressDepth=joints[nearest].z
-  }
+  const touchDistance=(d:Dot)=>transform(project(d)).distanceTo(core)
+  const observed=exposure.pose, metres=exposure.world
+  const canTouch=hasPose&&front>.46&&[11,12].every(k=>(observed[k]?.visibility??0)>.5)
   // Associate hands by distance to both wrists before solving either arm.
   // With a cropped pose the model may put a wrist below the image. Match
   // an otherwise unassigned hand to the nearest shoulder in that case.
@@ -341,6 +336,22 @@ export function solve(data:Finding,aspect:number):Frame|null{
     const elbow=hasPose?joints[13+i]:shoulder.clone().add(vec(.13*s,-.72))
     const wrist=hasPose?joints[15+i]:elbow.clone().add(vec(0,-.65))
     const pick=matchHand[i]
+    if(canTouch&&(observed[15+i]?.visibility??0)>.38){
+      const cloud=exposure.hands[pick],index=observed[19+i]
+      const depth=metres.length>=33?((metres[11].z+metres[12].z)*.5-metres[15+i].z)/.34:undefined
+      const aligned=cloud?.length===21&&transform(project(cloud[0])).distanceTo(transform(project(observed[15+i])))<.39
+      let distance=Infinity
+      if(aligned){
+        // Never interpret a repeated hand inference as another press.
+        if(exposure.handsFresh!==false)distance=Math.min(...[8,12,16,9].map(k=>touchDistance(cloud[k])))
+      }else if(!cloud&&(index?.visibility??0)>.57){
+        distance=touchDistance(index)*1.13
+      }
+      if(Number.isFinite(distance)){
+        if(distance<.29)f.pressing=true
+        if(depth==null||depth>-.19&&depth<1.06)f.contacts[side]={distance,depth}
+      }
+    }
     const confidence=(j:number)=>hasPose?smooth(pose[j].visibility??1,.18,.64):0
     if(pick>=0){
       const cloud=clouds[pick]

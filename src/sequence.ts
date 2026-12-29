@@ -1,17 +1,16 @@
 export const SEALED=4.2, RETRACT=2.4, VISOR=3.85
-type Source='screen'|'hand'
+type Source='screen'|'L'|'R'
+export type Touch={distance:number,depth?:number}
+type Contact={at:number,depth?:number,peak:number,released?:number}
+const ENTER=.145, LEAVE=.225
 
-// Two distinct presses on the core. Staying in contact or dragging across
-// the display is one press, even if the camera delivers hundreds of frames.
+// Distances are fractions of the wearer's shoulder span. A lost hand isn't
+// a lift. Each side has its own clock so two hands cannot form one pair.
 export class Sequence {
   private start=-1
   private reversing=false
-  private lastTap={screen:-Infinity,hand:-Infinity}
-  private inContact=false
-  private departed=-1
-  private previousDepth:number|undefined
-  private restingDepth:number|undefined
-  private peak=0
+  private lastTap={screen:-Infinity,L:-Infinity,R:-Infinity}
+  private contacts:Partial<Record<'L'|'R',Contact>>={}
   private lastPulse=-Infinity
   at(t:number){
     if(this.start<0)return -1
@@ -25,50 +24,52 @@ export class Sequence {
   flash(t:number){
     return Math.min(1,Math.max(0,1-(t-this.lastPulse)/420))
   }
+  clearTouches(){
+    this.lastTap.screen=this.lastTap.L=this.lastTap.R=-Infinity
+    this.contacts={}
+  }
+  cancelScreen(){this.lastTap.screen=-Infinity}
   tap(t:number,source:Source='screen'){
+    if(t<this.start)return
     const age=this.at(t)
     if((age>=0&&age<SEALED)||this.reversing)return
     const gap=t-this.lastTap[source]
-    if(gap<(source==='screen'?35:110))return
+    if(gap<(source==='screen'?55:135))return
     this.lastPulse=t
-    if(gap>(source==='screen'?890:1350)){
+    if(gap>900){
       this.lastTap[source]=t
       return
     }
-    this.lastTap.screen=this.lastTap.hand=-Infinity
+    this.clearTouches()
     this.reversing=age===SEALED
     this.start=t
   }
-  contact(near:boolean,t:number,depth?:number){
-    if(!near){
-      if(this.departed<0)this.departed=t
-      if(t-this.departed>=52)this.inContact=false
-      return
+  contact(side:'L'|'R',sample:Touch|undefined,t:number){
+    if(!sample||!Number.isFinite(sample.distance))return
+    const {distance,depth}=sample
+    const c=this.contacts[side]
+    const near=distance<=ENTER
+    if(!c){
+      if(!near)return
+    }else{
+      if(t<=c.at)return
+      if(distance>=LEAVE)c.released??=t
+      if(!near)return
+      // Reject edge chatter, even if a different finger becomes closest.
+      const lifted=c.released!=null&&t-c.released>=42&&t-c.at>=135
+      c.released=undefined
+      let returned=false
+      if(depth!=null){
+        c.depth??=depth
+        const delta=depth-c.depth
+        c.peak=Math.max(c.peak,delta)
+        // Two knocks can overlap in the image. Require a pull towards
+        // the camera and a return close to the original contact plane.
+        returned=c.peak>=.135&&delta<=.055&&c.peak-delta>=.1&&t-c.at>=155
+      }
+      if(!lifted&&!returned)return
     }
-    if(this.departed>=0 && t-this.departed>=48)this.inContact=false
-    this.departed=-1
-    if(!this.inContact){
-      this.inContact=true
-      this.previousDepth=this.restingDepth=depth
-      this.peak=0
-      this.tap(t,'hand')
-      return
-    }
-    // A hand may stay directly in front of the disc between taps. Look for
-    // a short pull away from the chest and a return along the depth axis.
-    if(depth==null)return
-    if(this.previousDepth==null||this.restingDepth==null){
-      this.previousDepth=this.restingDepth=depth
-      return
-    }
-    const d=.62*depth+.38*this.previousDepth
-    this.previousDepth=d
-    const away=d-this.restingDepth
-    this.peak=Math.max(this.peak,away)
-    if(this.peak>.088&&away<this.peak-.074&&t-this.lastPulse>180){
-      this.tap(t,'hand')
-      this.peak=0
-      this.restingDepth=d
-    }
+    this.contacts[side]={at:t,depth,peak:0}
+    this.tap(t,side)
   }
 }

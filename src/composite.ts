@@ -1,5 +1,6 @@
 import * as T from 'three'
 import type {Layer} from './matte'
+import type {Frame} from './rig'
 import type {Dot} from './vision'
 import {SEALED} from './sequence'
 
@@ -16,7 +17,8 @@ const vertexShader=`
 const fragmentShader=`
   uniform sampler2D cameraFrame,clean,control,plate;
   uniform float age,opening,tilt,hasPlate;
-  uniform vec4 face,feet;
+  uniform vec4 face,feet,aperture;
+  uniform float aspect,roll;
   uniform vec2 shadow;
   varying vec2 sampleUV;
   float ring(float r){
@@ -33,13 +35,18 @@ const fragmentShader=`
   void main(){
     float closed=smoothstep(3.85,${SEALED},age);
     #ifdef FOREGROUND
-      vec2 d=sampleUV-face.xy;
-      float c=cos(tilt),s=sin(tilt);
-      vec2 f=mat2(c,-s,s,c)*d/max(vec2(.0001),face.zw);
-      float a=(1.-smoothstep(.82,1.,length(f)))*opening;
-      a=max(a,texture2D(control,sampleUV).g);
-      if(a<.008)discard;
-      gl_FragColor=vec4(texture2D(cameraFrame,sampleUV).rgb,a);
+      vec2 metric=vec2(aspect,1.);
+      vec2 d=(sampleUV-aperture.xy)*metric;
+      float c=cos(roll),s=sin(roll);
+      vec2 f=mat2(c,-s,s,c)*d/max(vec2(.0001),aperture.zw);
+      float a=(1.-smoothstep(.84,1.,length(f)))*opening;
+      float other=texture2D(control,sampleUV).g;
+      if(max(a,other)<.008)discard;
+      c=cos(tilt);s=sin(tilt);
+      vec2 src=face.xy+mat2(c,s,-s,c)*(f*face.zw)/metric;
+      vec3 skin=texture2D(cameraFrame,src).rgb;
+      skin*=1.-.31*smoothstep(.64,1.,length(f));
+      gl_FragColor=vec4(mix(skin,texture2D(cameraFrame,sampleUV).rgb,other),max(a,other));
     #else
       vec4 fill=texture2D(clean,sampleUV);
       vec3 room=hasPlate>.5?texture2D(plate,sampleUV).rgb:fill.rgb;
@@ -75,6 +82,7 @@ export class Composite {
     crop:{value:new T.Vector2(1,1)},age:{value:-1},
     cameraFrame:{value:texture()},
     hasPlate:{value:0},plate:{value:texture()},opening:{value:0},tilt:{value:0},
+    aspect:{value:1},roll:{value:0},aperture:{value:new T.Vector4()},
     face:{value:new T.Vector4()},feet:{value:new T.Vector4()},shadow:{value:new T.Vector2()},
     control:{value:field(new Uint8Array(2),1,1,2)},
     clean:{value:field(new Uint8Array(4),1,1,4)}
@@ -117,9 +125,16 @@ export class Composite {
     if(Math.abs(this.aspect-aspect)>.02)this.captured=false
     if(face.length>=468){
       const [a,b,c,d]=[face[234],face[454],face[10],face[152]]
-      const angle=Math.atan2((b.y-a.y)/aspect,b.x-a.x)
-      u.tilt.value=angle
-      u.face.value.set((a.x+b.x)*.5,(c.y+d.y)*.5,Math.hypot(b.x-a.x,(b.y-a.y)/aspect)*.435,Math.hypot((c.x-d.x)*aspect,c.y-d.y)*.455)
+      u.tilt.value=Math.atan2(b.y-a.y,(b.x-a.x)*aspect)
+      u.face.value.set((a.x+b.x)*.5,(c.y+d.y)*.5,Math.hypot((b.x-a.x)*aspect,b.y-a.y)*.48,Math.hypot((c.x-d.x)*aspect,c.y-d.y)*.50)
+    }else if(p.length>=33&&[0,2,5,7,8].every(i=>(p[i].visibility??1)>.4)){
+      // The pose pass still sees eyes and ears between face-mesh samples.
+      const a=p[5],b=p[2],nose=p[0]
+      const ears=Math.hypot((p[7].x-p[8].x)*aspect,p[7].y-p[8].y)
+      const eyes=Math.hypot((a.x-b.x)*aspect,a.y-b.y)
+      const radius=Math.max(.48*ears,.97*eyes)
+      u.tilt.value=Math.atan2(b.y-a.y,(b.x-a.x)*aspect)
+      u.face.value.set((a.x+b.x+nose.x)/3,nose.y-.08*radius,radius,1.27*radius)
     }else u.face.value.set(0,0,0,0)
     if(p.length>=33){
       const size=Math.max(.045,Math.abs(p[23].y-p[11].y)*.29)
@@ -152,11 +167,21 @@ export class Composite {
     u.clean.value.needsUpdate=u.control.value.needsUpdate=true
     this.occlusion=layer.occlusion
   }
-  show(age:number,opening=0){
+  show(age:number,opening=0,frame?:Frame){
     this.back.visible=!!this.source&&age>=0
     const u=this.uniforms
     u.hasPlate.value=Number(this.captured)
-    u.opening.value=u.face.value.z>0?opening:0
+    u.opening.value=frame&&u.face.value.z>0?opening:0
+    u.aspect.value=this.aspect
+    if(frame&&u.opening.value>0){
+      const head=frame.bones.Cowl
+      const at=new T.Vector3(0,-.032,.176).multiplyScalar(head.scale.x)
+        .applyQuaternion(head.q).add(head.pos).multiplyScalar(frame.unit).add(frame.center)
+      const x=new T.Vector3(1,0,0).applyQuaternion(head.q)
+      const size=frame.unit*head.scale.x
+      u.roll.value=Math.atan2(x.y,x.x)
+      u.aperture.value.set(.5-at.x/this.aspect,.5-at.y,.18*size*Math.hypot(x.x,x.y),.225*size)
+    }
     this.front.visible=this.back.visible&&(this.occlusion||u.opening.value>0)
     this.uniforms.age.value=age
     const ratio=(innerWidth/innerHeight)/this.aspect

@@ -11,6 +11,7 @@ export interface Finding {
   hands:Dot[][]
   anatomical:('L'|'R'|null)[]
   snapshot?:ImageBitmap|HTMLCanvasElement
+  handsFresh?:boolean
   layer?:Layer
   empty?:boolean
   fit?:Fit
@@ -113,7 +114,7 @@ export async function makeDetector(base:string,worker:boolean,full=false){
       // turn must never combine an older silhouette with a newer frame.
       return {pose:poses[index],world:body.worldLandmarks[index]??[],id,t,
         face:match?facePoints:[],rotation:match?head?.facialTransformationMatrixes[0]?.data??[]:[],
-        hands:found,anatomical,layer,snapshot:worker?image as ImageBitmap:input}
+        hands:found,handsFresh:lastHands===t,anatomical,layer,snapshot:worker?image as ImageBitmap:input}
     }finally{
       body.close()
       lastCost=.8*lastCost+.2*(performance.now()-start)

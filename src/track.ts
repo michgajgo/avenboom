@@ -61,13 +61,13 @@ export class Tracking {
   private startup=0
   private fallbackStarted=false
   private motion=new Motion()
-  private deliver(result:Finding){this.found(this.motion.filter(result,this.video.videoWidth/this.video.videoHeight))}
+  private deliver(result:Finding){this.found(this.motion.filter(result,this.video.videoWidth/this.video.videoHeight),result)}
 
   private video:HTMLVideoElement
-  private found:(result:Finding)=>void
+  private found:(result:Finding,exposure:Finding)=>void
   private failed:()=>void
   private full:boolean
-  constructor(video:HTMLVideoElement,found:(result:Finding)=>void,failed:()=>void,full=false){
+  constructor(video:HTMLVideoElement,found:(result:Finding,exposure:Finding)=>void,failed:()=>void,full=false){
     this.video=video;this.found=found;this.failed=failed;this.full=full
     if(typeof OffscreenCanvas==='undefined'||typeof createImageBitmap==='undefined'){
       void this.fallback()
