@@ -3,6 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
   <meta name="theme-color" content="#050609">
   <meta name="referrer" content="no-referrer">
   <title>Avenboom · 나노 아머 착용</title>
@@ -19,7 +21,7 @@
     *{box-sizing:border-box}
     html{color-scheme:dark;-webkit-tap-highlight-color:#7df9ff40}
     #controls>*:hover{border-color:#7df9ff}
-    html,body{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:none;background:#030407}
+    html,body{margin:0;width:100%;height:100%;height:100dvh;overflow:hidden;overscroll-behavior:none;background:#030407}
     body{touch-action:none;background:radial-gradient(ellipse 69% 87% at 42% 31%,#263344 0%,#10141c 48%,#030406 100%);user-select:none;-webkit-user-select:none}
     video,#fx{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;display:block}
     video{object-fit:cover;transform:scaleX(-1);visibility:hidden}
@@ -38,14 +40,24 @@
     .live.suited.lost #exit{display:block}
     #exit:hover{background:#303744}
     button:focus-visible,a:focus-visible{outline:3px solid #77dcff;outline-offset:3px}
+    #controls{flex-wrap:wrap;max-width:calc(100% - 24px);transition:opacity .42s}
+    #controls>*{background:#07101ac4;backdrop-filter:blur(12px);border-color:#d5e9ff42}
+    #controls,#tip,#more{transition:opacity .42s ease}
+    .immersive #controls{opacity:.72}
+    .immersive #tip{font-size:12px;padding:5px 12px;opacity:.7}
+    .immersive.quiet #controls:not(:focus-within),.immersive.quiet #tip,.immersive #more{opacity:0;pointer-events:none}
+    .immersive.quiet #controls:has(:focus:not(:focus-visible)){opacity:0;pointer-events:none}
+    @media(max-width:420px){#controls{gap:5px}#controls>*{font-size:12px;padding:0 8px}}
+    @media(prefers-reduced-motion:reduce){#controls,#tip,#more{transition:none}}
   </style>
-  <script type="module" crossorigin src="./assets/index-DFGGBARU.js"></script>
+  <script type="module" crossorigin src="./assets/index-fpp9xWZn.js"></script>
 </head>
 <body>
   <video id="camera" autoplay playsinline muted aria-label="전면 카메라 미리보기"></video>
   <canvas id="fx" aria-hidden="true"></canvas>
   <div id="controls">
-    <select id="quality" aria-label="화질"><option value="Auto">자동</option><option value="Balanced">균형</option><option value="Saver">절약</option></select>
+    <select id="quality" aria-label="화질"><option value="Auto">자동</option><option value="Ultra">Ultra (실사)</option><option value="Balanced">균형</option><option value="Saver">절약</option></select>
+    <button id="fullscreen" type="button" aria-pressed="false">전체화면</button>
     <button id="visor" type="button" hidden>바이저 열기</button>
   </div>
   <div id="tip" role="status"></div>
