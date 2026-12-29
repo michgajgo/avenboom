@@ -15,11 +15,19 @@
     video{object-fit:cover;transform:scaleX(-1);visibility:hidden}
     .live video{visibility:visible}
     #notice{position:absolute;bottom:0;left:0;right:0;margin:auto;color:#f5f6fa;border:0;background:linear-gradient(transparent,rgba(0,0,0,.84));padding:64px 1em max(25px,env(safe-area-inset-bottom));cursor:pointer;font:500 14px/1.7 system-ui,sans-serif;text-shadow:0 1px 3px black;white-space:pre-line}
+    #more{position:absolute;top:max(12px,env(safe-area-inset-top));right:14px;z-index:2;color:#fff;font:500 13px system-ui,sans-serif;text-decoration:none;padding:8px 12px;border-radius:8px;background:rgba(5,8,14,.45);touch-action:auto}
+    #room{position:absolute;left:0;right:0;bottom:max(14px,env(safe-area-inset-bottom));display:none;flex-direction:column;align-items:center;gap:8px;padding:0 16px;font:500 14px/1.5 system-ui,sans-serif;color:#fff;text-align:center;word-break:keep-all;pointer-events:none;z-index:2}
+    .live #room:not([hidden]){display:flex}
+    #hint{margin:0;text-shadow:0 1px 3px #000,0 0 8px #000}
+    #plate{pointer-events:auto;touch-action:manipulation;min-height:44px;padding:0 20px;border:0;border-radius:22px;background:#fff;color:#14161c;font:600 15px system-ui,sans-serif;cursor:pointer}
+    #plate:disabled{opacity:.6}
   </style>
 </head>
 <body>
   <video id="camera" autoplay playsinline muted></video>
   <canvas id="fx" aria-hidden="true"></canvas>
+  <a id="more" href="./all/">모아 보기</a>
+  <div id="room"><p id="hint" role="status"></p><button id="plate" type="button"></button></div>
   <button id="notice" hidden></button>
   <script type="module" src="/src/main.ts"></script>
 </body>

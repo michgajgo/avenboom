@@ -8,6 +8,8 @@ import {assemble} from './assembly'
 import {Sequence,SEALED} from './sequence'
 import {Aperture} from './aperture'
 import {Liner} from './liner'
+import {Gantry} from './gantry'
+import {Sound} from './sound'
 
 export class Stage {
   private camera=new T.OrthographicCamera(-1,1,1,-1,.01,80)
@@ -17,6 +19,8 @@ export class Stage {
   private frame?:Frame
   private target?:Frame
   private liner:Liner
+  private gantry:Gantry
+  private sound=new Sound()
   private seen=0
   private missing=false
   private software=false
@@ -43,6 +47,7 @@ export class Stage {
     this.camera.position.z=10
     this.scene.add(this.layer.mesh,suit.root)
     this.liner=new Liner(suit.root)
+    this.gantry=new Gantry(this.scene,this.renderer)
     this.effects=new Effects(suit)
     this.aperture=new Aperture(suit.parts.Reactor)
   }
@@ -50,6 +55,7 @@ export class Stage {
     return new Stage(canvas,await loadSuit())
   }
   hit(x:number,y:number,time=performance.now()){
+    this.sound.unlock()
     if(this.pressed)return
     const hub=this.beacon
     if(hub&&Math.hypot(hub.x-x,hub.y-y)<=hub.z){
@@ -62,6 +68,7 @@ export class Stage {
   move(x:number,y:number){
     this.pointer?.set(x/innerWidth,y/innerHeight)
   }
+  get worn(){return this.sequence.at(performance.now())>=0}
   release(){this.pointer=undefined;this.pressed=false}
   reset(){
     this.frame=undefined
@@ -121,12 +128,14 @@ export class Stage {
     }
     this.lastDraw=t
     this.resize()
+    if(video)this.layer.accumulate(this.renderer)
     if(video&&this.target&&this.frame)this.frame.follow(this.target,dt)
     const f=video?this.frame:studio(t/1000,.21+.125*Math.sin(t*.00045))
     // Drop stale tracking. After a longer absence the suit can assemble again.
     if(!f||video&&(!video.videoWidth||(this.sequence.at(t)<0&&t-this.seen>(this.missing?620:7000)))){
       this.renderer.clear()
       this.effects.reset()
+      this.sound.at(-1)
       return
     }
     const {width,height}=this.fit(f,video)
@@ -149,6 +158,8 @@ export class Stage {
     }
     this.suit.syncHands()
     this.liner.draw(this.suit.parts,age)
+    this.gantry.draw(f.bones.Chest,video?age:-1,t)
+    this.sound.at(video?age:-1)
     this.aperture.spin(age)
     const reactor=this.suit.parts.Reactor
     const core=vec(0,0,.075*reactor.scale.z).applyQuaternion(reactor.quaternion).add(reactor.position)

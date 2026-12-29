@@ -3,9 +3,20 @@ import {smooth, vec, type Parts,sides} from './suit'
 
 // One continuous, overlapping flexible underlayer at joints. Even when the
 // wrist turns edge-on, the end of the forearm remains inside the gauntlet.
+// Red enamel, so a gap between plates reads as more armour and never as black.
+function enamel(){
+  const c=document.createElement('canvas');c.width=c.height=128
+  const g=c.getContext('2d')!
+  const shade=g.createRadialGradient(48,40,3,64,64,76)
+  for(const [at,color] of [[0,'#ffd9cf'],[.12,'#e8504a'],[.45,'#a81723'],[1,'#6d0e19']] as const)shade.addColorStop(at,color)
+  g.fillStyle=shade;g.fillRect(0,0,128,128)
+  const map=new T.CanvasTexture(c);map.colorSpace=T.SRGBColorSpace
+  return map
+}
+
 export class Liner {
   private mesh=new T.InstancedMesh(new T.SphereGeometry(1,14,10),
-    new T.MeshMatcapMaterial({color:0x351419}),38)
+    new T.MeshMatcapMaterial({matcap:enamel()}),38)
   private obj=new T.Object3D()
   private down=vec(0,-1)
   private d=vec()
