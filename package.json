@@ -1,0 +1,21 @@
+{
+  "name": "arc-suit",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "start": "vite preview",
+    "build": "tsc --noEmit && vite build",
+    "model": "blender -b -t 2 --factory-startup --python-exit-code 1 -P tools/forge.py",
+    "test": "node --experimental-strip-types --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "@mediapipe/tasks-vision": "0.10.35",
+    "three": "0.182.0"
+  },
+  "devDependencies": {
+    "@types/three": "0.182.0",
+    "typescript": "~5.9.3",
+    "vite": "^7.3.1"
+  }
+}

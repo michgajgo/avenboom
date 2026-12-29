@@ -1,0 +1,8 @@
+node_modules/
+dist/
+*.blend1
+*.blend
+*.log
+__pycache__/
+.qa/
+public/wasm/
