@@ -26,7 +26,7 @@ export class Tracking {
         if(data.ready){clearTimeout(this.startup);this.ready=true;return}
         this.busy=false
         clearTimeout(this.timer)
-        this.found(data.result)
+        try{this.found(data.result)}finally{data.result.snapshot?.close()}
       }
       this.worker.onerror=e=>{e.preventDefault();void this.fallback(e.message)}
       // Software GL cannot keep up with the GPU segmentation network.

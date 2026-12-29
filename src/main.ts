@@ -54,7 +54,7 @@ async function run(id:number){
       if(id!==sequence||!stage||!video.videoWidth)return
       const w=video.videoWidth,h=video.videoHeight
       const frame=solve(data,w/h)
-      if(frame)stage.layer.update(video,data.matte??bodyOutline(frame,w/h))
+      if(frame)stage.layer.update(video,bodyOutline(frame,w/h,data.matte),data.snapshot)
       stage.receive(frame,data.t)
     },()=>onFailure('Tracking unavailable'))
   }catch(e){onFailure(e)}

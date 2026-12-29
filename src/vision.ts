@@ -8,6 +8,7 @@ export interface Finding {
   face:Dot[]
   rotation:number[]
   hands:Dot[][]
+  snapshot?:ImageBitmap
   matte?:Matte
   t:number
 }

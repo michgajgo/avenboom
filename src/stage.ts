@@ -75,7 +75,7 @@ export class Stage {
   }
   receive(f:Frame|null,t:number,now=performance.now()){
     if(!f){this.missing=true;return}
-    if(!this.frame||now-this.seen>(this.missing?2600:7000)){
+    if(!this.frame||(this.sequence.at(now)<0&&now-this.seen>(this.missing?2600:7000))){
       this.frame=f.copy()
       this.sequence=new Sequence()
       this.effects.reset()
@@ -124,7 +124,7 @@ export class Stage {
     if(video&&this.target&&this.frame)this.frame.follow(this.target,dt)
     const f=video?this.frame:studio(t/1000,.21+.125*Math.sin(t*.00045))
     // Drop stale tracking. After a longer absence the suit can assemble again.
-    if(!f||video&&(!video.videoWidth||t-this.seen>(this.missing?620:7000))){
+    if(!f||video&&(!video.videoWidth||(this.sequence.at(t)<0&&t-this.seen>(this.missing?620:7000)))){
       this.renderer.clear()
       this.effects.reset()
       return

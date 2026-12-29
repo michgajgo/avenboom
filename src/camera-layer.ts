@@ -13,17 +13,20 @@ const shader=/*glsl*/`
     if(coverage>0.||head>0.){
       vec3 m=texture2D(field,uv).rgb;
       float zone=mix(head,coverage,smoothstep(neck-.032,neck+.044,1.-uvp.y));
-      float weight=smoothstep(.006,.28,m.b)*zone;
+      float weight=smoothstep(.001,.04,m.b)*zone;
       if(weight>0.){
         vec2 offset=(m.rg*255.-128.)/grid;
         vec2 outside=uv+offset+normalize(offset+vec2(.00001))*2.45/grid;
-        weight*=1.-smoothstep(.12,.26,length(offset*grid)/max(grid.x,grid.y));
+
         vec3 ambient=texture2D(image,outside).rgb*.4;
         vec2 blur=vec2(.87,1.03)/grid;
         ambient+=texture2D(image,outside+blur).rgb*.15;
         ambient+=texture2D(image,outside-blur).rgb*.15;
         ambient+=texture2D(image,outside+vec2(-blur.x,blur.y)).rgb*.15;
         ambient+=texture2D(image,outside+vec2(blur.x,-blur.y)).rgb*.15;
+        // A displacement may land back on the subject near a corner or
+        // when the entire frame is foreground. Never restore those pixels.
+        if(texture2D(field,outside).b>.001)ambient=vec3(.095,.096,.108);
         camera=mix(camera,ambient,weight);
       }
     }
@@ -33,6 +36,9 @@ const shader=/*glsl*/`
 export class CameraLayer {
   private field=new T.DataTexture(new Uint8Array(4),1,1)
   private texture=new T.Texture()
+  private capture=document.createElement('canvas')
+  private context=this.capture.getContext('2d',{alpha:false})!
+  private paired=new T.CanvasTexture(this.capture)
   private stream?:HTMLVideoElement
   private uniforms={
     image:{value:this.texture},field:{value:this.field},
@@ -45,6 +51,9 @@ export class CameraLayer {
     depthTest:false,depthWrite:false
   }))
   constructor(){
+    this.paired.flipY=false
+    this.paired.generateMipmaps=false
+    this.paired.minFilter=T.LinearFilter
     this.mesh.frustumCulled=false
     this.mesh.renderOrder=-100
     this.mesh.visible=false
@@ -54,7 +63,7 @@ export class CameraLayer {
     this.texture.flipY=false
     this.texture.minFilter=T.LinearFilter
   }
-  update(video:HTMLVideoElement,mask?:Matte){
+  update(video:HTMLVideoElement,mask?:Matte,snapshot?:ImageBitmap){
     // The video texture advances at camera rate independently of the detector.
     if(this.stream!==video){
       this.stream=video
@@ -66,6 +75,16 @@ export class CameraLayer {
       this.uniforms.image.value=this.texture
     }
     this.texture.needsUpdate=true
+    if(mask){
+      const w=snapshot?.width??video.videoWidth,h=snapshot?.height??video.videoHeight
+      if(this.capture.width!==w||this.capture.height!==h){
+        this.paired.dispose()
+        this.capture.width=w
+        this.capture.height=h
+      }
+      this.context.drawImage(snapshot??video,0,0,w,h)
+      this.paired.needsUpdate=true
+    }
     this.masked=!!mask
     if(mask){
       const {width,height,pixels}=mask
@@ -78,12 +97,15 @@ export class CameraLayer {
   set(live:boolean,ratio:number,coverage:number,head:number,neck:number){
     this.mesh.visible=live&&!!this.texture.image
     this.uniforms.crop.value.set(Math.min(1,ratio),Math.min(1,1/ratio))
+    this.uniforms.image.value=this.masked&&coverage>0?this.paired:this.texture
     this.uniforms.head.value=this.masked?head:0
     this.uniforms.neck.value=neck
     this.uniforms.coverage.value=this.masked?coverage:0
   }
   release(){
     this.texture.dispose()
+    this.paired.dispose()
+    this.capture.width=1
     this.stream=undefined
     this.mesh.visible=false
   }

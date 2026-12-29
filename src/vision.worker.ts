@@ -10,6 +10,9 @@ self.onmessage=async({data})=>{
       const result=detector.detect(data.input,data.t)
       const transfer:Transferable[]=[]
       if(result.matte)transfer.push(result.matte.pixels.buffer)
+      // Send back the exact camera frame associated with this silhouette.
+      result.snapshot=data.input
+      transfer.push(data.input)
       self.postMessage({result},{transfer})
     }
   }catch(e){
