@@ -1,4 +1,3 @@
-import {makeMatte,type Matte} from './matte'
 import {FilesetResolver,PoseLandmarker,HandLandmarker,FaceLandmarker} from '@mediapipe/tasks-vision'
 
 export type Dot={x:number,y:number,z:number,visibility?:number}
@@ -9,23 +8,21 @@ export interface Finding {
   rotation:number[]
   hands:Dot[][]
   snapshot?:ImageBitmap
-  matte?:Matte
   t:number
 }
 
-// Use GPU for pose plus segmentation, CPU for the smaller tasks. All model and
-// runtime URLs are relative to the page, including on a GitHub Pages subpath.
-export async function makeDetector(base:string,worker:boolean,useMask=true){
+// Model and runtime URLs are relative to the page, even on a GitHub Pages subpath.
+export async function makeDetector(base:string,worker:boolean){
   const wasm=await FilesetResolver.forVisionTasks(base+'wasm',worker)
   // Each task consumes and clears the WASM ModuleFactory. Fragment IDs
   // re-evaluate the ES module in workers without re-fetching the WASM.
   const files=(id:string)=>worker?{...wasm,wasmLoaderPath:wasm.wasmLoaderPath+'#'+id}:wasm
   const opts=(name:string)=>({
-    baseOptions:{modelAssetPath:base+'models/'+name+'.task',delegate:useMask&&name.includes('pose')?'GPU' as const:'CPU' as const},
+    baseOptions:{modelAssetPath:base+'models/'+name+'.task',delegate:'CPU' as const},
     runningMode:'VIDEO' as const, minTrackingConfidence:.48
   })
   const pose=await PoseLandmarker.createFromOptions(wasm,{
-    ...opts('pose_landmarker_lite'),outputSegmentationMasks:useMask,minPoseDetectionConfidence:.42,minPosePresenceConfidence:.43
+    ...opts('pose_landmarker_lite'),minPoseDetectionConfidence:.42,minPosePresenceConfidence:.43
   })
   let face:FaceLandmarker|undefined
   let hands:HandLandmarker|undefined
@@ -41,8 +38,7 @@ export async function makeDetector(base:string,worker:boolean,useMask=true){
       })
     }catch(e){console.error('Hand model unavailable',e)}
   })()
-  // Pose inference resizes to a small fixed tensor. Avoid allocating a
-  // full 1080p floating-point mask, without downsampling the actual camera view.
+  // Downsize input for tracking, keeping the original frame for the background photo.
   const small=worker?new OffscreenCanvas(1,1):undefined
   const ctx=small?.getContext('2d',{alpha:false})
   let lastFace=-Infinity,lastHands=-Infinity
@@ -62,12 +58,6 @@ export async function makeDetector(base:string,worker:boolean,useMask=true){
       }
     }
     const body=pose.detectForVideo(input,t)
-    const segment=body.segmentationMasks?.[0]
-    let matte:Matte|undefined
-    if(segment){
-      try{matte=makeMatte(segment.getAsFloat32Array(),segment.width,segment.height)}
-      finally{segment.close()}
-    }
     // On slower hardware, interleave the two auxiliary tasks. Always solve
     // the skeleton; do not queue old camera frames behind a busy worker.
     tick++
@@ -83,7 +73,7 @@ export async function makeDetector(base:string,worker:boolean,useMask=true){
     return {
       pose:body.landmarks[0]??[],world:body.worldLandmarks[0]??[],
       face:head?.faceLandmarks[0]??[],rotation:head?.facialTransformationMatrixes[0]?.data??[],
-      hands:fingers?.landmarks??[],t,matte
+      hands:fingers?.landmarks??[],t
     }
   }
   const close=()=>{pose.close();void extras.then(()=>{face?.close();hands?.close()})}

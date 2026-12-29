@@ -11,12 +11,15 @@ let tracking:Tracking|undefined
 let stream:MediaStream|undefined
 let live=false,paused=false,failed=false
 let sequence=0
-let emptySince=0
 const room=document.querySelector<HTMLElement>('#room')!
 const plate=document.querySelector<HTMLButtonElement>('#plate')!
-const backdrop=new Backdrop(plate,document.querySelector<HTMLElement>('#hint')!)
-plate.onclick=()=>backdrop.start(performance.now())
-const clear={width:2,height:2,pixels:new Uint8Array([128,128,0,255,128,128,0,255,128,128,0,255,128,128,0,255])}
+const exit=document.querySelector<HTMLButtonElement>('#exit')!
+const backdrop=new Backdrop(plate,document.querySelector<HTMLElement>('#hint')!,document.querySelector<HTMLCanvasElement>('#background')!)
+plate.onclick=()=>{
+  backdrop.toggle(performance.now())
+  stage?.allowWear(backdrop.ready)
+}
+exit.onclick=()=>stage?.endWear()
 function alertOnly(message:string,action:()=>void){
   notice.textContent=message
   notice.onclick=action
@@ -26,7 +29,7 @@ function alertOnly(message:string,action:()=>void){
 function stop(){
   ++sequence
   live=false
-  document.body.classList.remove('live')
+  document.body.classList.remove('live','suited')
   tracking?.stop()
   tracking=undefined
   stage?.reset()
@@ -56,19 +59,15 @@ async function run(id:number){
   notice.hidden=true
   document.body.classList.add('live')
   try{
-    const [{Tracking},{solve},{bodyOutline}]=await Promise.all([import('./track'),import('./rig'),import('./outline')])
+    const [{Tracking},{solve}]=await Promise.all([import('./track'),import('./rig')])
     if(id!==sequence)return
     tracking=new Tracking(video,data=>{
       if(id!==sequence||!stage||!video.videoWidth)return
       const w=video.videoWidth,h=video.videoHeight
       const frame=solve(data,w/h)
       const nobody=!data.pose.length&&!data.face.length&&!data.hands.length
-      emptySince=nobody?emptySince||data.t:0
-      const shooting=backdrop.see(stage.layer,nobody,performance.now())
-      if(shooting)stage.layer.update(video,clear,data.snapshot)
-      else if(frame)stage.layer.update(video,data.matte??bodyOutline(frame,w/h),data.snapshot)
-      // An empty room is the best picture of what stands behind the wearer.
-      else if(nobody&&data.t-emptySince>600)stage.layer.update(video,clear,data.snapshot)
+      backdrop.see(data.snapshot??video,nobody,data.t)
+      stage.allowWear(backdrop.ready)
       stage.receive(frame,data.t)
     },()=>onFailure('Tracking unavailable'))
   }catch(e){onFailure(e)}
@@ -108,7 +107,9 @@ import('./stage').then(({Stage})=>Stage.create(canvas)).then(created=>{
   function render(t:number){
     if(!paused&&!document.hidden){
       if(live)tracking?.step(t)
-      room.hidden=created.worn
+      const suited=live&&created.worn
+      document.body.classList.toggle('suited',suited)
+      room.hidden=suited
       if(live||!notice.hidden)created.draw(t,live?video:null)
     }
     requestAnimationFrame(render)
@@ -117,7 +118,7 @@ import('./stage').then(({Stage})=>Stage.create(canvas)).then(created=>{
 }).catch(onFailure)
 
 window.addEventListener('pointerdown',event=>{
-  if(event.target===notice||(event.target as HTMLElement).closest?.('#more,#room')||!event.isPrimary)return
+  if(event.target===notice||(event.target as HTMLElement).closest?.('#more,#room,#exit')||!event.isPrimary)return
   stage?.hit(event.clientX,event.clientY,event.timeStamp>1e12?performance.now():event.timeStamp)
 })
 window.addEventListener('pointermove',event=>{

@@ -1,5 +1,4 @@
 import * as T from 'three'
-import {CameraLayer} from './camera-layer'
 import {Frame,studio} from './rig'
 import {Effects} from './effects'
 import {loadSuit,smooth,vec,type Suit} from './suit'
@@ -30,7 +29,7 @@ export class Stage {
   private beacon?:T.Vector3
   private pointer?:T.Vector2
   private size=vec()
-  layer=new CameraLayer()
+  private canWear=false
   private lastDraw=0
   private quality=1
   private cost=0
@@ -45,7 +44,7 @@ export class Stage {
       for(const obj of Object.values(this.suit.parts))obj.material.defines.FAST=1
     }
     this.camera.position.z=10
-    this.scene.add(this.layer.mesh,suit.root)
+    this.scene.add(suit.root)
     this.liner=new Liner(suit.root)
     this.gantry=new Gantry(this.scene,this.renderer)
     this.effects=new Effects(suit)
@@ -60,7 +59,7 @@ export class Stage {
     const hub=this.beacon
     if(hub&&Math.hypot(hub.x-x,hub.y-y)<=hub.z){
       this.pressed=true
-      this.sequence.tap(time)
+      if(this.canWear)this.sequence.tap(time)
       return
     }
     this.pointer=new T.Vector2(x/innerWidth,y/innerHeight)
@@ -69,15 +68,23 @@ export class Stage {
     this.pointer?.set(x/innerWidth,y/innerHeight)
   }
   get worn(){return this.sequence.at(performance.now())>=0}
+  allowWear(on:boolean){
+    if(this.canWear&&!on)this.endWear()
+    this.canWear=on
+  }
+  endWear(){
+    this.sequence=new Sequence()
+    this.sound.at(-1)
+    this.effects.reset()
+    this.release()
+  }
   release(){this.pointer=undefined;this.pressed=false}
   reset(){
     this.frame=undefined
     this.target=undefined
     this.beacon=undefined
-    this.sequence=new Sequence()
-    this.effects.reset()
-    this.release()
-    this.layer.release()
+    this.canWear=false
+    this.endWear()
     this.renderer.clear()
   }
   receive(f:Frame|null,t:number,now=performance.now()){
@@ -88,7 +95,7 @@ export class Stage {
       this.effects.reset()
     }
     this.target=f
-    this.sequence.contact(f.pressing,t,f.pressDepth)
+    if(this.canWear)this.sequence.contact(f.pressing,t,f.pressDepth)
     this.missing=false
     this.seen=now
   }
@@ -128,11 +135,11 @@ export class Stage {
     }
     this.lastDraw=t
     this.resize()
-    if(video)this.layer.accumulate(this.renderer)
     if(video&&this.target&&this.frame)this.frame.follow(this.target,dt)
     const f=video?this.frame:studio(t/1000,.21+.125*Math.sin(t*.00045))
     // Drop stale tracking. After a longer absence the suit can assemble again.
-    if(!f||video&&(!video.videoWidth||(this.sequence.at(t)<0&&t-this.seen>(this.missing?620:7000)))){
+    if(!f||video&&(!video.videoWidth||t-this.seen>(this.missing?620:7000))){
+      this.beacon=undefined
       this.renderer.clear()
       this.effects.reset()
       this.sound.at(-1)
@@ -141,8 +148,6 @@ export class Stage {
     const {width,height}=this.fit(f,video)
     const age=video?this.sequence.at(t):SEALED
     const view={width,height,left:this.camera.left,right:this.camera.right,top:this.camera.top,bottom:this.camera.bottom}
-    this.layer.set(!!video,video?(innerWidth/innerHeight)/(video.videoWidth/video.videoHeight):1,smooth(age,9.65,10.21),smooth(age,13.15,13.53),
-      (this.camera.top-f.bones.Cowl.pos.y+.26*f.bones.Cowl.scale.y)/height)
     for(const [name,bone] of Object.entries(f.bones)){
       const p=this.suit.parts[name]
       p.position.copy(bone.pos)
@@ -167,7 +172,8 @@ export class Stage {
     this.beacon=video?vec((core.x-view.left)*innerWidth/width,(view.top-core.y)*innerHeight/height,
       Math.max(56,.319*innerHeight/height)):undefined
     const paint=this.suit.paint
-    paint.probe(video,t)
+    // Don't show live camera pixels in the armour's reflections either.
+    paint.probe(age<0?video:null,t)
     paint.uniforms.deployment.value=age
     paint.uniforms.power.value=(age<0?.83+.08*Math.sin(t*.004):.73+.27*smooth(age,.18,.54))+.72*this.sequence.flash(t)
     paint.uniforms.open.value=age>9&&age<13.48?1:0
