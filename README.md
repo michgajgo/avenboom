@@ -2,6 +2,8 @@
 
 [카메라로 슈트 착용하기](https://michgajgo.github.io/avenboom/)
 
+[한곳에서 모두 보기](https://michgajgo.github.io/avenboom/all/)
+
 마크 IV의 붉은 장갑과 금색 페이스플레이트, 원형 리액터를 참고한 비공식 팬 프로젝트입니다. Blender로 제작한 금속 장갑을 브라우저에서 몸의 움직임에 맞춰 렌더링합니다.
 
 ## 사용법
