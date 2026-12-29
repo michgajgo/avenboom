@@ -6,6 +6,8 @@ from math import pi,cos,sin
 import numpy as np
 
 base=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(base/'scripts'))
+from nano import bake, liners
 out=base/'exports'
 tex=base/'textures'
 for p in (out,tex,base/'source'): p.mkdir(parents=True,exist_ok=True)
@@ -37,8 +39,9 @@ def texture(name,rgb,data=True):
     im.pixels.foreach_set(np.dstack((arr,np.ones((h,w),np.float32))).astype(np.float32).ravel())
     im.filepath_raw=str(tex/(name+'.png')); im.file_format='PNG'; im.save()
     return im
-height=rng.normal(0,.002,(512,512))+rng.normal(0,.006,(512,1))
-dx,dy=np.gradient(height);normal=texture('BrushedNormal',np.stack((.5+dx,.5+dy,np.ones_like(dx)),axis=-1))
+groups=bake(tex,palette)
+normal=bpy.data.images.load(str(tex/'armor_shell/HexNormal.png'))
+normal.colorspace_settings.name='Non-Color'
 for name,m in materials.items():
     v=palette[name]; basecolor=m.diffuse_color[:3]
     texture(name+'_Base',basecolor,False); texture(name+'_ORM',(1,v['roughness'],v['metallic']))
@@ -101,7 +104,7 @@ def hardware(key,pivot,parent='',stage=True):
         mesh=bpy.data.meshes.new(key); bm.to_mesh(mesh);bm.free()
         for m in mats:mesh.materials.append(materials[m])
         obj=bpy.data.objects.new(key,mesh); scene.collection.objects.link(obj);register(obj,key,pivot,parent,stage)
-        bev=obj.modifiers.new('Machined edges','BEVEL');bev.width=.002;bev.segments=2
+        bev=obj.modifiers.new('Machined edges','BEVEL');bev.width=.0017;bev.segments=4;bev.harden_normals=True
         obj.modifiers.new('Hard surface','WEIGHTED_NORMAL')
     return shape,finish
 
@@ -149,6 +152,7 @@ def select(obs):
     bpy.ops.object.select_all(action='DESELECT')
     for o in obs:o.select_set(True)
     bpy.context.view_layer.objects.active=obs[0]
+reference=liners(pivots,register,materials['Carbon'])
 allmesh={**parts,**gantry};select(list(allmesh.values()))
 bpy.ops.object.convert(target='MESH')
 for o in allmesh.values():
@@ -180,16 +184,18 @@ def glb(name,objs):
         export_animations=False,export_skins=True,export_all_influences=False,export_extras=True)
 
 manifest=dict(unit='m',axis='Blender Z-up, -Y front',widthScale=1.12,materials=list(palette.values()),
+    reference=reference,tiles=groups,duration=4.2,retract=2.4,
     parts=[dict(id=k,mesh=o.name,parent=parents[k],pivot=list(pivots[k]),stage=k in gantry) for k,o in allmesh.items()],
-    cues=[dict(id=k,time=t) for k,t in [('Hatch',0),('Arms',1.2),('Boots',2.5),('Legs',3.4),('Body',5),('Chest',6.7),('ArmsLock',8.2),('Gloves',9.3),('Helmet',10.6),('Visor',11.9),('Ignition',13),('Ready',14)]])
+    cues=[dict(id=k,time=t) for k,t in [('Hatch',0),('Chest',.35),('Arms',.54),('Body',1.24),('ArmsLock',1.38),('Gloves',1.75),('Legs',2.42),('Boots',2.95),('Helmet',3.85),('Visor',3.85),('Ignition',4.08),('Ready',4.2)]])
 (out/'assembly.json').write_text(json.dumps(manifest,indent=2))
 fbx('Workshop',list(allmesh.values()))
+bpy.ops.wm.usd_export(filepath=str(out/'Workshop.usdc'),selected_objects_only=True,export_animation=False)
 rig=make_rig();select([rig,*allmesh.values()]);bpy.ops.file.pack_all()
 bpy.ops.wm.save_as_mainfile(filepath=str(base/'source/Avenboom.blend'),compress=True)
 fbx('Avenboom',[rig,*allmesh.values()]);glb('Avenboom',[rig,*allmesh.values()])
 for k,o in allmesh.items():
     o.parent=None; o.modifiers.clear();o.vertex_groups.clear()
-    if len(o.data.polygons)>380 and k not in ['Visor','Reactor','Cowl']:
+    if len(o.data.polygons)>380 and not k.startswith('Inner') and k not in ['Visor','Reactor','Cowl']:
         mod=o.modifiers.new('Web','DECIMATE');mod.ratio=.26 if k in parts else .45
 select(list(allmesh.values()));bpy.ops.object.convert(target='MESH')
 fbx('Web',list(allmesh.values()));glb('Web',list(allmesh.values()))

@@ -1,6 +1,7 @@
 import * as T from 'three'
 import type {Layer} from './matte'
 import {HDRLoader} from 'three/examples/jsm/loaders/HDRLoader.js'
+import {SEALED} from './sequence.ts'
 
 // Base coat (sRGB), micro-roughness and clear-coat response.
 export const finishes: Record<string,number[]> = {
@@ -16,6 +17,7 @@ const vertexShader = /*glsl*/`
   #ifdef ATLAS
     attribute float panel;
     uniform vec4 transform[PANEL_COUNT],orientation[PANEL_COUNT];
+    uniform vec2 radial[PANEL_COUNT];
     vec3 rotatePanel(vec3 v,vec4 q){
       return v+2.*cross(q.xyz,cross(q.xyz,v)+q.w*v);
     }
@@ -31,7 +33,7 @@ const vertexShader = /*glsl*/`
     onset=activation;
     vec3 norm=normal;
     vec4 vertex=vec4(position,1.);
-    if(onset>=0. && deployment<8.1){
+    if(onset>=0. && deployment<${SEALED}){
       float d=deployment-onset;
       // Expand the metal along the bone without separating joint ends.
       float latch=smoothstep(-.34,.13,d);
@@ -42,6 +44,8 @@ const vertexShader = /*glsl*/`
     #ifdef ATLAS
       int id=int(panel);
       vec4 pose=transform[id],q=orientation[id];
+      vertex.xz*=radial[id];
+      norm.xz/=radial[id];
       vertex.y*=pose.w;
       norm.y/=pose.w;
       vertex.xyz=rotatePanel(vertex.xyz,q)+pose.xyz;
@@ -65,7 +69,7 @@ const fragmentShader = /*glsl*/`
   varying vec2 coating, atlasUV;
   varying float onset;
   uniform vec3 room;
-  uniform float direction, live, power, economy;
+  uniform float direction, live, power, economy, gradientY, temperature, eyePower;
   uniform vec2 beamPos[2];
   uniform sampler2D mirror, studio;
   #ifdef ATLAS
@@ -88,36 +92,43 @@ const fragmentShader = /*glsl*/`
     float d=length(max(q,0.))+min(max(q.x,q.y),0.);
     return (1.-smoothstep(-blur,blur,d))*smoothstep(0.,.27,dot(w,r));
   }
+  vec3 hexCell(vec2 point){
+    vec2 tile=vec2(1.,1.73205);
+    vec2 a=mod(point,tile)-tile*.5,b=mod(point+tile*.5,tile)-tile*.5;
+    vec2 q=dot(a,a)<dot(b,b)?a:b;
+    return vec3(q,max(abs(q.x),dot(abs(q),vec2(.5,.866025))));
+  }
   void main(){
     vec3 seam=vec3(0.);
-    if(onset>=0.&&deployment<8.1){
+    if(onset>=0.&&deployment<${SEALED}){
       // Offset rows of overlapping cells and advancing filaments are in
       // object space, so even unfinished metal stays glued to a bent limb.
       vec2 plane=local.xy+local.z*vec2(.43,.26);
-      vec2 grid=plane*vec2(58.,92.);
-      grid.x+=.5*mod(floor(grid.y),2.);
-      vec2 cell=floor(grid);
+      vec2 grid=plane*47.;
+      vec3 hex=hexCell(grid);
+      vec2 cell=floor((grid-hex.xy)*4.+.1);
       float r=hash(cell);
       float trail=sin(plane.x*93.+local.z*18.+sin(plane.y*39.)*1.42);
-      float edge=deployment-onset+.16*(r-.5)+.068*trail;
+      float edge=deployment-onset+.064*(r-.5)+.023*trail;
+      float line=smoothstep(.395,.492,hex.z);
+      vec3 energy=mix(vec3(.4902,.9765,1.),vec3(1.,.8196,.4),smoothstep(.68,.96,r));
       // Reveal the live wearer ahead of the advancing edge. Only the
       // narrow moving band carries the dark, interlocking underlayer.
-      if(edge<-.27-.086*r)discard;
+      if(edge<-.105-.034*r)discard;
       if(edge<0.){
         vec3 normalDir=normalize(n);
         float rim=pow(1.-abs(normalDir.z),2.);
         float diffuse=max(0.,dot(normalDir,vec3(-.6,.7,.36)));
-        float facet=step(.1,fract(grid.x))*step(.11,fract(grid.y));
+        float facet=1.-line;
         vec3 graphite=vec3(.052,.062,.087)+vec3(.12,.146,.175)*diffuse+
           vec3(.14,.13,.13)*rim+vec3(.031)*r*facet;
         float wire=smoothstep(.82,1.,trail);
-        float front=smoothstep(-.53,0.,edge);
-        graphite+=front*(vec3(.29,.017,.019)+vec3(.13,.56,.69)*(wire+r*.32));
+        float front=smoothstep(-.14,0.,edge);
+        graphite+=front*energy*(.14+.27*wire+1.7*line);
         gl_FragColor=vec4(graphite,1.);
         return;
       }
-      seam=vec3(.28,.76,1.)*(1.-smoothstep(.0,.088,edge))+
-           vec3(.42,.12,.04)*(1.-smoothstep(.0,.29,edge))*(.3+r);
+      seam=energy*(.33+1.68*line)*exp(-edge*19.);
     }
     vec3 paint=base;
     vec2 layer=coating;
@@ -137,6 +148,9 @@ const fragmentShader = /*glsl*/`
       }
     #endif
     if(layer.x<0.) {
+      #ifdef HELMET
+      paint*=eyePower;
+      #endif
       gl_FragColor=vec4(mix(vec3(.025,.03,.046),paint,power)+seam,1.);
       return;
     }
@@ -160,6 +174,8 @@ const fragmentShader = /*glsl*/`
       vec3 tangent=dx*tx.x+dy*ty.x,bitangent=dx*tx.y+dy*ty.y;
       float inv=inversesqrt(max(1e-20,max(dot(tangent,tangent),dot(bitangent,bitangent))));
       vec2 slope=texture2D(detail,atlasUV).xy*2.-1.;
+      vec3 micro=hexCell((local.xy+local.zz*.39)*128.);
+      slope+=micro.xy*smoothstep(.33,.5,micro.z)*.21;
       N=normalize(N+(tangent*slope.x+bitangent*slope.y)*inv*.47);
     }
     #endif
@@ -188,13 +204,13 @@ const fragmentShader = /*glsl*/`
     vec3 L=normalize(vec3(.78,.29,.56));
     float light=dot(key,N), fill=dot(L,N);
     float sun=clamp(.9+direction*.5,.35,1.5);
-    vec3 white=normalize(room+.42)*1.732;
+    vec3 white=normalize(room+.42)*1.732+temperature*vec3(.15,.02,-.14);
     float lum=dot(room,vec3(.28,.57,.15));
     float exposure=mix(1.,clamp(.60+lum*.85,.62,1.23),live);
     vec2 uv=vec2(.50-.45*R.x,.5+.47*R.y);
     // Use the reconstructed room, with people excluded, for reflections.
     vec3 cam=texture2D(mirror,uv,rough*4.5).rgb;
-    vec3 refl=mix(vec3(.2,.24,.31),cam,live);
+    vec3 refl=mix(vec3(.2,.24,.31),cam*white*(1.+gradientY*R.y),live);
     vec3 diff=paint*(.21+.44*max(0.,light)+.19*max(0.,fill)+.08*N.y);
     diff+=paint*.38*(smoothstep(-.1,.6,R.y)-.27);
     diff+=paint*refl*.32;
@@ -240,7 +256,8 @@ const fragmentShader = /*glsl*/`
     }
     float lumC=dot(color,vec3(.268,.615,.117));
     color=mix(color,vec3(lumC),-.08);
-    color*=exposure*.946;
+    color=(color-.25)*(1.+.13*abs(gradientY))+.25;
+    color*=exposure*(.946+.22*gradientY*N.y);
     color+=vec3(.49,.6,.75)*pow(max(0.,dot(R,normalize(vec3(.4,.128,.84)))),160.)*coat;
     color+=white*card(R,vec3(-.83,.21,.05),vec2(.032,.472),m*.45)*.69*coat;
     gl_FragColor=vec4(color+seam,1.);
@@ -256,6 +273,7 @@ export function makePaint(){
   const texture=new T.CanvasTexture(surface)
   const uniforms={
     deployment:{value:-1},detailed:{value:0},
+    gradientY:{value:0},temperature:{value:0},eyePower:{value:1},
     studio:{value:null as T.Texture|null},normalMaps:{value:0},
     room:{value:new T.Vector3(.5,.48,.45)},
     live:{value:0}, direction:{value:0}, mirror:{value:texture},
@@ -286,17 +304,20 @@ export function makePaint(){
       rgb[i]=input.clean[j];rgb[i+1]=input.clean[j+1];rgb[i+2]=input.clean[j+2];rgb[i+3]=255
     }
     ctx.putImageData(probePixels,0,0)
-    let r=0,g=0,b=0,weight=0,dir=0
+    let r=0,g=0,b=0,weight=0,dir=0,vertical=0
     for(let j=0;j<h;j+=3) for(let i=0;i<w;i+=3) {
       const x=i/w-.5,y=j/h-.5
       if(x*x+y*y*.67<.11)continue
       const k=(j*w+i)*4
       r+=rgb[k];g+=rgb[k+1];b+=rgb[k+2]
       dir-=x*(rgb[k]+rgb[k+1]+rgb[k+2])
+      vertical-=y*(rgb[k]+rgb[k+1]+rgb[k+2])
       weight+=255
     }
     const u=uniforms
-    u.room.value.set(r/weight,g/weight,b/weight)
+    u.room.value.lerp(new T.Vector3(r/weight,g/weight,b/weight),u.live.value?.29:1)
+    u.temperature.value=u.room.value.x-u.room.value.z
+    u.gradientY.value=T.MathUtils.clamp(vertical*1.65/weight,-.52,.52)
     u.direction.value=T.MathUtils.clamp(dir*3/weight,-1,1)
     u.live.value=1
     texture.needsUpdate=true

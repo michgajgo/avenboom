@@ -1,9 +1,42 @@
 import bpy,json,struct
 from pathlib import Path
 from mathutils import Vector
+from mathutils.bvhtree import BVHTree
+from math import sin,cos,pi
+from PIL import Image
 
 root=Path(__file__).resolve().parents[1];out=root/'exports'
 data=json.loads((out/'assembly.json').read_text()); manifest={x['mesh']:x for x in data['parts']}
+assert (out/'Workshop.usdc').stat().st_size>1000
+for group in data['tiles']:
+    for channel in ['BaseColor','Metallic','Roughness','Coat','Emissive','HexNormal']:
+        for ext in ['png','webp']:
+            with Image.open(root/'textures'/group/(channel+'.'+ext)) as image:
+                assert image.size==(2048,2048)
+                image.verify()
+
+def check_liner(objs):
+    pivots={p['id']:Vector(p['pivot']) for p in data['parts']}
+    margins=[];joins={}
+    for ref in data['reference']:
+        obj=objs[ref['mesh']];mesh=obj.data
+        tree=BVHTree.FromPolygons([obj.matrix_world @ v.co for v in mesh.vertices],[p.vertices[:] for p in mesh.polygons])
+        a,b=[pivots[ref[k]] for k in ('start','end')]
+        axis=(b-a).normalized();u=axis.orthogonal().normalized();v=axis.cross(u)
+        for step in range(9):
+            for i in range(24):
+                angle=(i+.5)*pi/12
+                dist=tree.ray_cast(a.lerp(b,step/8),cos(angle)*u+sin(angle)*v)[3]
+                assert dist is not None, (obj.name,step,i)
+                margins.append(dist/ref['bodyRadius']-1)
+        for key,point,direction in [('start',a,-axis),('end',b,axis)]:
+            depth=tree.ray_cast(point,direction)[3]
+            joins.setdefault(ref[key],[]).append(depth or 0)
+    expected={'Chest','Spine','Pelvis','Cowl'}|{n+s for s in 'LR' for n in ('Upper','Fore','Palm','Thigh','Shin','Boot')}
+    assert set(joins)==expected and len(data['reference'])==15
+    gaps=[k for k,depth in joins.items() if min(depth)<.01]
+    assert not gaps and min(margins)>=.05,(gaps,min(margins))
+    print('AVENBOOM reference minimum',round(min(margins)*100,2),'% gaps',len(gaps))
 for f in ['Avenboom.glb','Web.glb','Avenboom.fbx','Web.fbx','Workshop.fbx']:
     bpy.ops.wm.read_factory_settings(use_empty=True)
     path=str(out/f);skinned=f.startswith('Avenboom')
@@ -11,6 +44,7 @@ for f in ['Avenboom.glb','Web.glb','Avenboom.fbx','Web.fbx','Workshop.fbx']:
     else:bpy.ops.import_scene.gltf(filepath=path,disable_bone_shape=True)
     objs={o.name:o for o in bpy.context.scene.objects if o.type=='MESH'}
     assert set(objs)==set(manifest), (f,len(objs), list(set(manifest)-set(objs))[:5])
+    check_liner(objs)
     if skinned:
         rig=next(o for o in bpy.context.scene.objects if o.type=='ARMATURE')
         assert set(rig.data.bones.keys())=={p['id'] for p in data['parts']}

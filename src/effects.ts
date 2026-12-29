@@ -4,6 +4,35 @@ import {Trigger,type Mode} from './gesture'
 import type { Frame } from './rig'
 import {SEALED} from './sequence'
 
+// The GPU integrates each seed from the core toward a moving socket. Only
+// six endpoints and a time uniform change per draw, never the seed buffer.
+function nanites(){
+  const geo=new T.BufferGeometry()
+  geo.setAttribute('position',new T.BufferAttribute(Float32Array.from({length:7500},()=>Math.random()),3))
+  const uniforms={clock:{value:0},origin:{value:vec()},tips:{value:Array.from({length:6},()=>vec())}}
+  const material=new T.ShaderMaterial({uniforms,transparent:true,depthWrite:false,blending:T.AdditiveBlending,
+    vertexShader:`uniform vec3 origin,tips[6];uniform float clock;varying float opacity,gold;
+      void main(){
+        float t=fract(clock*2.8+position.x);
+        float theta=position.y*6.283185+clock*3.0+t*2.3;
+        int k=int(position.z*6.);
+        float begin=k<2?.1:k<4?1.38:2.76;
+        float end=k<2?1.8:k<4?3.:4.2;
+        float run=clamp((clock-begin)/(end-begin),0.,1.);
+        vec3 offset=vec3(cos(theta),sin(theta),.72)*(.06+.16*sin(t*3.14159));
+        vec3 point=mix(origin,tips[k],1.-pow(1.-t,2.))+offset;
+        opacity=sin(t*3.14159)*smoothstep(0.,.12,run)*(1.-smoothstep(.91,1.,run));
+        gold=step(.77,position.y);
+        gl_PointSize=1.2+position.x*3.4;gl_Position=projectionMatrix*modelViewMatrix*vec4(point,1.);
+      }`,fragmentShader:`varying float opacity,gold;void main(){
+        float halo=1.-smoothstep(.05,.5,length(gl_PointCoord-.5));
+        gl_FragColor=vec4(mix(vec3(.49,.977,1.),vec3(1.,.82,.4),gold),halo*opacity);
+      }`})
+  const points=new T.Points(geo,material)
+  points.frustumCulled=false;points.visible=false
+  return points
+}
+
 function haloMap(){
   const c=document.createElement('canvas')
   c.width=c.height=128
@@ -58,6 +87,9 @@ function makeBeam(){
   return plane
 }
 export class Effects {
+  private spray=nanites()
+  private shock=new T.Mesh(new T.RingGeometry(.94,1,80),new T.MeshBasicMaterial({transparent:true,
+    color:0x7df9ff,blending:T.AdditiveBlending,depthWrite:false,side:T.DoubleSide}))
   private map=haloMap()
   private flares:Record<string,T.Sprite>={}
   private beams=Array.from({length:7},makeBeam)
@@ -74,7 +106,7 @@ export class Effects {
       mount.visible=false
       this.mounts.push(mount)
     }
-    suit.root.add(...this.beams,...this.mounts)
+    suit.root.add(...this.beams,...this.mounts,this.spray,this.shock)
   }
   private fit(slot:number,name:string,origin:T.Vector3,axis:T.Vector3,k:number,width:number,length=width){
     const part=this.mounts[slot]
@@ -121,7 +153,7 @@ export class Effects {
     this.previous=['off','off']
     this.charge=-1
   }
-  render(frame:Frame,t:number,age:number,pointer:T.Vector3|null,reach:number){
+  render(frame:Frame,t:number,age:number,pointer:T.Vector3|null,reach:number,count:number,opening:number,flash:number){
     for(const v of Object.values(this.flares))v.visible=false
     for(const beam of this.beams)beam.visible=false
     for(const mount of this.mounts)mount.visible=false
@@ -129,19 +161,44 @@ export class Effects {
     const time=t/1000
     const spot=(part:Part,offset:T.Vector3)=>offset.multiply(part.scale).applyQuaternion(part.quaternion).add(part.position)
     const reactor=age<.46?p.Trigger:p.Reactor
+    this.shock.visible=age>=0&&age<.35
+    if(this.shock.visible){
+      this.shock.position.copy(spot(reactor,vec(0,0,.095)))
+      this.shock.scale.setScalar(.14+1.55*smooth(age,0,.35))
+      this.shock.material.opacity=.8*(1-smooth(age,0,.35))
+    }
+    this.spray.visible=age>=0&&age<SEALED&&count>0
+    if(this.spray.visible){
+      this.spray.geometry.setDrawRange(0,count)
+      const u=this.spray.material.uniforms
+      u.clock.value=age;u.origin.value.copy(reactor.position)
+      for(const [i,s] of sides.entries()){
+        const end=(index:number,a:string,b:string,start:number,stop:number)=>{
+          const tip=u.tips.value[index]
+          tip.copy(p[a].position).lerp(p[b].position,smooth(age,start,stop))
+          this.shine('wave'+index,tip,.5,.45,0x7df9ff,.38*smooth(age,start,start+.08)*(1-smooth(age,stop-.04,stop)))
+        }
+        if(age<.59)end(i,'Reactor','Upper'+s,.1,.59)
+        else if(age<1.02)end(i,'Upper'+s,'Fore'+s,.59,1.02)
+        else end(i,'Fore'+s,'Palm'+s,1.02,1.75)
+        if(age<2.04)end(i+2,'Thigh'+s,'Knee'+s,1.45,2.04)
+        else end(i+2,'Knee'+s,'Boot'+s,2.04,2.95)
+        end(i+4,'Neck','Visor',2.8,4.2)
+      }
+    }
     const front=vec(0,0,1).applyQuaternion(reactor.quaternion).z
     if(reactor.visible&&front>0){
       const c=spot(reactor,vec(0,0,.087))
       const k=(age<0?1.03:.8)*(.97+.055*Math.sin(time*3.75)+.4*Math.exp(-(((age-.63)*7)**2)))*front
-      this.shine('arc',c,.68*reactor.scale.x,.62*reactor.scale.x,0x39c3ff,k)
+      this.shine('arc',c,.68*reactor.scale.x,.62*reactor.scale.x,0x39c3ff,k+flash*2)
       this.shine('arcBloom',c,1.18*reactor.scale.x,.053,0x9beaff,k*.46)
     }
     for(const [i,side] of sides.entries()){
       const s=2*i-1
       const eye=spot(p.Visor,vec(.093*s,-.002,.203))
-      const eyes=smooth(age,7.58,7.91)
+      const eyes=smooth(age,4.08,4.2)*(1-opening)
       const headOn=vec(0,0,1).applyQuaternion(p.Visor.quaternion).z
-      const k=eyes*clamp(headOn,0,1)*(.64+.32*Math.exp(-(((age-7.91)*5)**2)))
+      const k=eyes*clamp(headOn,0,1)*(.62+.65*flash)
       const size=p.Visor.scale.x
       this.shine('eye'+side,eye,.46*size,.21*size,0x51caff,k)
       this.shine('streak'+side,eye,.74*size,.022*size,0x81dfff,k*.65)
@@ -149,7 +206,7 @@ export class Effects {
       const c=spot(palm,vec(0,-.123,.081))
       const facing=vec(0,0,1).applyQuaternion(palm.quaternion).z
       const handScale=palm.scale.x
-      if(palm.visible&&age>5.03)this.shine('palm'+side,c,.44*handScale,.44*handScale,0x48bcff,.56*facing)
+      if(palm.visible&&age>1.59)this.shine('palm'+side,c,.44*handScale,.44*handScale,0x48bcff,.56*facing)
       const uni=this.suit.paint.uniforms
       uni.beamStrength.value[i]=0
       const touch=pointer&&(pointer.x>=0?1:0)===i

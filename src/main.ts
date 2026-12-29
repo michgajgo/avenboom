@@ -4,6 +4,11 @@ import type {Tracking} from './track'
 const video=document.querySelector<HTMLVideoElement>('#camera')!
 const canvas=document.querySelector<HTMLCanvasElement>('#fx')!
 const notice=document.querySelector<HTMLButtonElement>('#notice')!
+const quality=document.querySelector<HTMLSelectElement>('#quality')!
+const visor=document.querySelector<HTMLButtonElement>('#visor')!
+const tip=document.querySelector<HTMLElement>('#tip')!
+quality.onchange=()=>stage?.choose(quality.value as 'Auto'|'Balanced'|'Saver')
+visor.onclick=()=>{if(stage?.sealed)stage.visor=!stage.visor}
 
 let stage:Stage|undefined
 let tracking:Tracking|undefined
@@ -54,8 +59,8 @@ async function run(id:number){
   notice.hidden=true
   document.body.classList.add('live')
   try{
-    const [{Tracking},{solve}]=await Promise.all([import('./track'),import('./rig')])
-    if(id!==sequence)return
+    const [{Tracking},{solve}]=await Promise.all([import('./track'),import('./rig'),ready])
+    if(id!==sequence||!stage)return
     tracking=new Tracking(video,data=>{
       if(id!==sequence||!stage||!video.videoWidth){
         if(data.snapshot&&'close' in data.snapshot)data.snapshot.close()
@@ -67,7 +72,7 @@ async function run(id:number){
       haveBody=!!frame&&(!stage.locked||stage.locked===data.id)
       if(haveBody)lastPresence=now
       stage.receive(frame,data.t,now,data,w/h)
-    },()=>onFailure('Tracking unavailable'))
+    },()=>onFailure('Tracking unavailable'),stage.quality==='Ultra')
   }catch(e){onFailure(e)}
 }
 
@@ -83,7 +88,7 @@ async function start(){
   try{
     const camera=await navigator.mediaDevices.getUserMedia({
       audio:false,
-      video:{facingMode:{ideal:'user'},width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30,max:60}}
+      video:{facingMode:{ideal:'user'},width:{ideal:1280},height:{ideal:720},frameRate:{ideal:60,max:60}}
     })
     if(id!==sequence){camera.getTracks().forEach(t=>t.stop());return}
     stream=camera
@@ -100,8 +105,10 @@ async function start(){
 
 // Begin requesting the camera before loading the renderer or the ML runtime.
 void start()
-import('./stage').then(({Stage})=>Stage.create(canvas)).then(created=>{
+const ready=import('./stage').then(({Stage})=>Stage.create(canvas)).then(created=>{
   stage=created
+  created.choose(quality.value as 'Auto'|'Balanced'|'Saver')
+  let status='',level=''
   function render(t:number){
     if(!paused&&!document.hidden){
       if(live)tracking?.step(t,created.locked)
@@ -109,6 +116,16 @@ import('./stage').then(({Stage})=>Stage.create(canvas)).then(created=>{
       const lost=!haveBody&&t-lastPresence>1100
       document.body.classList.toggle('suited',suited)
       document.body.classList.toggle('lost',lost)
+      const current=created.quality
+      if(current!==level){
+        level=current
+        quality.options[0].text='자동 · '+({Ultra:'Ultra',Balanced:'균형',Saver:'절약'})[current]
+      }
+      visor.hidden=!suited||!created.sealed||lost
+      const label=created.visor?'바이저 닫기':'바이저 열기'
+      if(visor.textContent!==label)visor.textContent=label
+      const next=!live||suited?'':!created.calibrated?'휴대폰을 고정하고 화면 밖에서 잠시 기다려 주세요':haveBody?'가슴 리액터를 두 번 누르세요':'배경을 담았어요. 화면 안으로 들어오세요'
+      if(next!==status){status=next;tip.textContent=next}
       if(live||!notice.hidden)created.draw(t,live?video:null)
     }
     requestAnimationFrame(render)
@@ -117,12 +134,17 @@ import('./stage').then(({Stage})=>Stage.create(canvas)).then(created=>{
 }).catch(onFailure)
 
 window.addEventListener('pointerdown',event=>{
-  if(event.target===notice||(event.target as HTMLElement).closest?.('#more,#exit')||!event.isPrimary)return
+  if((event.target as HTMLElement).closest?.('button,a,select,label')||!event.isPrimary)return
   const time=event.timeStamp
   stage?.hit(event.clientX,event.clientY,time>0&&time<1e12?time:performance.now())
 })
 window.addEventListener('pointermove',event=>{
   if(event.buttons&&event.isPrimary)stage?.move(event.clientX,event.clientY)
+})
+window.addEventListener('keydown',event=>{
+  if(event.code==='Space'&&!event.repeat&&event.target===document.body&&live&&haveBody){
+    event.preventDefault();stage?.keyTap()
+  }
 })
 for(const event of ['pointerup','pointercancel','blur'])window.addEventListener(event,()=>stage?.release())
 canvas.addEventListener('webglcontextlost',event=>{event.preventDefault();onFailure('Context lost')})

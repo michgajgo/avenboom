@@ -1,5 +1,7 @@
 import * as T from 'three'
 import type {Layer} from './matte'
+import type {Dot} from './vision'
+import {SEALED} from './sequence'
 
 // The texture and mask have the camera's original orientation. Reproduce
 // object-fit: cover and the selfie mirror once for all compositing passes.
@@ -12,20 +14,44 @@ const vertexShader=`
   }
 `
 const fragmentShader=`
-  uniform sampler2D cameraFrame,clean,control;
-  uniform float age;
+  uniform sampler2D cameraFrame,clean,control,plate;
+  uniform float age,opening,tilt;
+  uniform vec4 face,feet;
+  uniform vec2 shadow;
   varying vec2 sampleUV;
+  float ring(float r){
+    float m=0.;
+    for(int i=-1;i<=1;i++)for(int j=-1;j<=1;j++){
+      if(i!=0||j!=0)m=max(m,texture2D(clean,sampleUV+vec2(float(i),float(j))*r).a);
+    }
+    return m;
+  }
+  float contact(vec2 at){
+    vec2 q=(sampleUV-at)/max(shadow,vec2(.0001));
+    return exp(-dot(q,q)*1.9);
+  }
   void main(){
-    vec2 timing=texture2D(control,sampleUV).rg;
-    vec3 live=texture2D(cameraFrame,sampleUV).rgb;
+    float closed=smoothstep(3.85,${SEALED},age);
     #ifdef FOREGROUND
-      if(timing.g<.008)discard;
-      gl_FragColor=vec4(live,timing.g);
+      vec2 d=sampleUV-face.xy;
+      float c=cos(tilt),s=sin(tilt);
+      vec2 f=mat2(c,-s,s,c)*d/max(vec2(.0001),face.zw);
+      float a=(1.-smoothstep(.82,1.,length(f)))*opening;
+      if(age<${SEALED})a=max(a,texture2D(control,sampleUV).g*(1.-closed));
+      if(a<.008)discard;
+      gl_FragColor=vec4(texture2D(cameraFrame,sampleUV).rgb,a);
     #else
-      vec4 repaired=texture2D(clean,sampleUV);
-      float onset=timing.r*255./31.;
-      float sealed=smoothstep(onset-.07,min(8.1,onset+.26),age);
-      gl_FragColor=vec4(mix(live,repaired.rgb,repaired.a*sealed),1.);
+      vec3 room=texture2D(plate,sampleUV).rgb;
+      room*=1.-.39*smoothstep(2.58,2.96,age)*max(contact(feet.xy),contact(feet.zw));
+      // No live sample or instance mask in the fully sealed background path.
+      if(age>=${SEALED}){gl_FragColor=vec4(room,1.);return;}
+      float mask=max(texture2D(clean,sampleUV).a,max(ring(.008),ring(.018)*.84));
+      float onset=texture2D(control,sampleUV).r*255./60.;
+      float edge=age-onset;
+      float wipe=smoothstep(-.087,.054,edge)*smoothstep(.035,.70,mask);
+      vec3 live=texture2D(cameraFrame,sampleUV).rgb;
+      vec3 glow=vec3(.34,.84,1.)*mask*exp(-abs(edge)*43.)*.42*(1.-closed);
+      gl_FragColor=vec4(mix(live,room,max(closed,wipe))+glow,1.);
     #endif
   }
 `
@@ -47,6 +73,8 @@ export class Composite {
   private uniforms={
     crop:{value:new T.Vector2(1,1)},age:{value:-1},
     cameraFrame:{value:texture()},
+    plate:{value:texture()},opening:{value:0},tilt:{value:0},
+    face:{value:new T.Vector4()},feet:{value:new T.Vector4()},shadow:{value:new T.Vector2()},
     control:{value:field(new Uint8Array(2),1,1,2)},
     clean:{value:field(new Uint8Array(4),1,1,4)}
   }
@@ -55,6 +83,19 @@ export class Composite {
   private source?:ImageBitmap|HTMLCanvasElement
   private aspect=1
   private occlusion=false
+  private captured=false
+  get calibrated(){return this.captured}
+  capture(frame:ImageBitmap|HTMLCanvasElement,aspect:number){
+    const canvas=document.createElement('canvas')
+    canvas.width=frame.width;canvas.height=frame.height
+    canvas.getContext('2d')!.drawImage(frame,0,0)
+    if('close' in frame)frame.close()
+    this.aspect=aspect
+    this.uniforms.plate.value.dispose()
+    const map=texture();map.image=canvas;map.needsUpdate=true
+    this.uniforms.plate.value=map
+    this.captured=true
+  }
   constructor(scene:T.Scene){
     const screen=new T.PlaneGeometry(2,2)
     const pass=(front:boolean)=>{
@@ -70,8 +111,20 @@ export class Composite {
     this.back=pass(false)
     this.front=pass(true)
   }
-  accept(frame:ImageBitmap|HTMLCanvasElement,layer:Layer,aspect:number){
+  accept(frame:ImageBitmap|HTMLCanvasElement,layer:Layer,aspect:number,face:Dot[],p:Dot[]){
     const u=this.uniforms
+    if(!this.back.visible&&Math.abs(this.aspect-aspect)>.02)this.captured=false
+    if(face.length>=468){
+      const [a,b,c,d]=[face[234],face[454],face[10],face[152]]
+      const angle=Math.atan2((b.y-a.y)/aspect,b.x-a.x)
+      u.tilt.value=angle
+      u.face.value.set((a.x+b.x)*.5,(c.y+d.y)*.5,Math.hypot(b.x-a.x,(b.y-a.y)/aspect)*.435,Math.hypot((c.x-d.x)*aspect,c.y-d.y)*.455)
+    }else u.face.value.set(0,0,0,0)
+    if(p.length>=33){
+      const size=Math.max(.045,Math.abs(p[23].y-p[11].y)*.29)
+      u.feet.value.set(p[29].x,Math.max(p[29].y,p[31].y),p[30].x,Math.max(p[30].y,p[32].y))
+      u.shadow.value.set(size/aspect,size*.21)
+    }
     const {width,height}=layer
     const old=this.source
     this.source=frame
@@ -98,9 +151,11 @@ export class Composite {
     u.clean.value.needsUpdate=u.control.value.needsUpdate=true
     this.occlusion=layer.occlusion
   }
-  show(age:number){
-    this.back.visible=!!this.source&&age>=0
-    this.front.visible=this.back.visible&&this.occlusion
+  show(age:number,opening=0){
+    this.back.visible=!!this.source&&this.captured&&age>=0
+    const u=this.uniforms
+    u.opening.value=u.face.value.z>0?opening:0
+    this.front.visible=this.back.visible&&((age<SEALED&&this.occlusion)||u.opening.value>0)
     this.uniforms.age.value=age
     const ratio=(innerWidth/innerHeight)/this.aspect
     this.uniforms.crop.value.set(Math.min(1,ratio),Math.min(1,1/ratio))
@@ -108,7 +163,9 @@ export class Composite {
   clear(){
     if(this.source&&'close' in this.source)this.source.close()
     this.source=undefined
+    this.captured=false
     const u=this.uniforms
+    u.plate.value.dispose();u.plate.value=texture()
     u.cameraFrame.value.dispose()
     u.cameraFrame.value=texture()
     u.control.value.dispose()

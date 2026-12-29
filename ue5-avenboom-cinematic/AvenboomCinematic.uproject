@@ -5,6 +5,7 @@
     { "Name": "PythonScriptPlugin", "Enabled": true },
     { "Name": "EditorScriptingUtilities", "Enabled": true },
     { "Name": "SequencerScripting", "Enabled": true },
+    { "Name": "Niagara", "Enabled": true },
     { "Name": "MovieRenderPipeline", "Enabled": true }
   ]
 }

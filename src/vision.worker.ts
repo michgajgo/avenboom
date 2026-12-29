@@ -4,7 +4,7 @@ let detector:Awaited<ReturnType<typeof makeDetector>>
 self.onmessage=async({data})=>{
   try{
     if(data.base){
-      detector=await makeDetector(data.base,true)
+      detector=await makeDetector(data.base,true,data.full)
       self.postMessage({ready:true})
     }else{
       const result=detector.detect(data.input,data.t,data.locked)

@@ -1,5 +1,6 @@
 import type {Dot} from './vision'
 import {describe,type Pixels} from './wearer.ts'
+import {wave as wv,transit} from './assembly.ts'
 
 export type Silhouette={width:number,height:number,data:Float32Array}
 export type Layer={width:number,height:number,clean:Uint8Array,control:Uint8Array,occlusion:boolean}
@@ -19,9 +20,10 @@ function repair(levels:Grid[]){
       for(let j=2*y;j<Math.min(2*y+2,src.h);j++)for(let k=2*x;k<Math.min(2*x+2,src.w);k++){
         const p=4*(j*src.w+k)
         if(!a[p+3])continue
-        r+=a[p];g+=a[p+1];b+=a[p+2];n++
+        const weight=a[p+3]/255
+        r+=a[p]*weight;g+=a[p+1]*weight;b+=a[p+2]*weight;n+=weight
       }
-      out[i+3]=n
+      out[i+3]=n?Math.max(1,Math.round(255*n/4)):0
       if(n){out[i]=r/n;out[i+1]=g/n;out[i+2]=b/n}
       else if(w===1&&h===1){out[i]=61;out[i+1]=64;out[i+2]=69}
     }
@@ -72,6 +74,7 @@ export class MatteBuilder {
   private covered=new Uint8Array()
   private halo=new Uint8Array()
   private temp=new Uint8Array()
+  private persistence=new Uint8Array()
   private near=new Float32Array()
 
   private resize(w:number,h:number){
@@ -82,6 +85,7 @@ export class MatteBuilder {
     this.covered=new Uint8Array(n)
     this.halo=new Uint8Array(n)
     this.temp=new Uint8Array(n)
+    this.persistence=new Uint8Array(n)
     this.near=new Float32Array(n)
     this.levels=[grid(w,h)]
     while(w>1||h>1){
@@ -99,7 +103,7 @@ export class MatteBuilder {
     const neck=center(11,12),hip=center(23,24)
     const chest={x:.83*neck.x+.17*hip.x,y:.83*neck.y+.17*hip.y,z:0}
     const head=center(7,8)
-    const line=(a:Dot,b:Dot,r:number,start:number,end:number,radial=.12)=>{
+    const line=(a:Dot,b:Dot,r:number,start:number,end:number,radial=.048)=>{
       const x0=a.x*w,y0=a.y*h,dx=b.x*w-x0,dy=b.y*h-y0
       const length=Math.max(.001,dx*dx+dy*dy),radius=Math.max(2,r*size)
       const reach=radius*2.35
@@ -113,24 +117,23 @@ export class MatteBuilder {
         const d=((u-dx*t)**2+(v-dy*t)**2)/(radius*radius)
         if(d>=near[i])continue
         near[i]=d
-        control[2*i]=Math.max(1,Math.min(249,Math.round((start+(end-start)*t+Math.sqrt(d)*radial)*31)))
+        control[2*i]=Math.max(1,Math.min(249,Math.round((transit(start,end,t)+Math.sqrt(d)*radial)*60)))
       }
     }
-    line(chest,hip,.56,.2,3.08,1.15)
-    line(neck,chest,.47,.78,.13,1.24)
-    line(hip,hip,.46,2.94,2.94,.32)
-    line(neck,head,.185,5.32,6.84,.18)
-    // The cheeks and jaw seal first. The centre of the visor closes last.
-    line(head,head,.377,7.64,7.64,-.72)
+    line(chest,hip,.57,wv.core,wv.hip,.38)
+    line(neck,chest,.49,wv.chest,wv.core,.42)
+    line(hip,hip,.49,wv.hip,wv.hip,.15)
+    line(neck,head,.21,wv.neck,wv.cowl)
+    line(head,head,.43,wv.brow,wv.brow,-.34)
     for(const s of [0,1]){
-      line(p[11+s],p[13+s],.205,1.95,3.34)
-      line(p[13+s],p[15+s],.167,3.34,4.63)
-      line(p[15+s],p[19+s],.156,4.63,5.46)
-      line(p[23+s],p[25+s],.247,3,4.66)
-      line(p[25+s],p[27+s],.174,4.66,6.33)
-      line(p[27+s],p[31+s],.162,6.33,6.74)
+      line(p[11+s],p[13+s],.24,wv.shoulder,wv.elbow)
+      line(p[13+s],p[15+s],.19,wv.elbow,wv.wrist)
+      line(p[15+s],p[19+s],.18,wv.wrist,wv.hand)
+      line(p[23+s],p[25+s],.27,wv.hip,wv.knee)
+      line(p[25+s],p[27+s],.20,wv.knee,wv.ankle)
+      line(p[27+s],p[31+s],.20,wv.ankle,wv.toe)
     }
-    for(const hand of hands)for(const k of [4,8,12,16,20])line(hand[0],hand[k],.119,4.6,5.55)
+    for(const hand of hands)for(const k of [4,8,12,16,20])line(hand[0],hand[k],.128,wv.wrist,wv.hand)
   }
 
   make(image:Pixels,poses:Dot[][],masks:Silhouette[],owner:number,hands:Dot[][]=[]):Layer|undefined{
@@ -159,8 +162,8 @@ export class MatteBuilder {
       const guard=clamp((other-.18)*2.8)*clamp((other-me+.06)*3.1)
       if(guard>.04)occlusion=true
       control[2*i+1]=guard*255
-      if(!control[2*i])control[2*i]=214
-      const body=near[i]<(masks[owner] ? .44 : .96)?1:clamp((me-.035)*8.8)
+      if(!control[2*i])control[2*i]=174
+      const body=Math.max(clamp((1.37-near[i])*4),clamp((me-.025)*10))
       covered[i]=body*255
       halo[i]=Math.max(body,clamp((other-.025)*11))*255
       if(!halo[i]&&history[4*i+3]&&!(x%5)&&!(y%5)){
@@ -172,8 +175,12 @@ export class MatteBuilder {
     if(known>35&&changed>known*.31){
       history.fill(0);age.fill(0)
     }
-    extend(halo,temp,w,h,radius+2)
     if(owner>=0)extend(covered,temp,w,h,radius)
+    for(let i=0;i<n;i++){
+      covered[i]=this.persistence[i]=Math.max(covered[i],Math.floor(this.persistence[i]*.82))
+      halo[i]=Math.max(halo[i],covered[i])
+    }
+    extend(halo,temp,w,h,radius+2)
     const base=this.levels[0].rgba
     for(let i=0;i<n;i++){
       const k=i*4
@@ -193,7 +200,7 @@ export class MatteBuilder {
     if(owner<0)return
     repair(this.levels)
     const clean=base.slice()
-    for(let i=0;i<n;i++)clean[i*4+3]=covered[i]*(1-control[i*2+1]/255)
+    for(let i=0;i<n;i++)clean[i*4+3]=covered[i]
     return {width:w,height:h,clean,control,occlusion}
   }
 }
