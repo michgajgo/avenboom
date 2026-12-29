@@ -37,3 +37,11 @@ are not affiliated with this project.
 Rigging reference only, not included in the distribution:
 Iron Man Rig by Darth Iron (https://sketchfab.com/DarthIron)
 https://sketchfab.com/3d-models/iron-man-rig-a921a8cac309424e939aee1d31fa28c0
+
+Optional offline voice recognition:
+Vosk API and vosk-model-small-en-us-0.15 by Alpha Cephei, Apache 2.0.
+https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip
+The unchanged model files are repackaged as models/voice-en.tar.gz.
+vosk-browser 0.0.8 by Ciaran O'Reilly, Apache 2.0.
+https://github.com/ccoreilly/vosk-browser
+See Apache-2.0.txt and uuid-MIT.txt for the included licenses.
