@@ -239,10 +239,10 @@ export function solve(data:Finding,aspect:number):Frame|null{
   const core=xy(f.bones.Reactor.pos)
   const chest=xy(hip).multiplyScalar(.284)
   const near=(v:Vector,r:number)=>Math.min(xy(v).distanceTo(core),xy(v).distanceTo(chest))<r
-  f.pressing=clouds.some(c=>[4,8,12,16,20,9].some(i=>near(c[i],.206))) ||
-    hasPose&&[15,16,17,18,19,20,21,22].some(i=>(pose[i].visibility??0)>.54 && near(joints[i],.197))
+  f.pressing=clouds.some(c=>[4,8,12,16,20,9].some(i=>near(c[i],.26))) ||
+    hasPose&&[15,16,17,18,19,20,21,22].some(i=>(pose[i].visibility??0)>.34 && near(joints[i],.255))
   if(f.pressing&&hasPose){
-    const nearest=[15,16].filter(i=>(pose[i].visibility??0)>.52)
+    const nearest=[15,16].filter(i=>(pose[i].visibility??0)>.32)
       .sort((a,b)=>xy(joints[a]).distanceTo(core)-xy(joints[b]).distanceTo(core))[0]
     if(nearest!=null&&near(joints[nearest],.62)) f.pressDepth=joints[nearest].z
   }

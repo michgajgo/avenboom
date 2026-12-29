@@ -95,7 +95,7 @@ export class Effects {
     const front=vec(0,0,1).applyQuaternion(reactor.quaternion).z
     if(reactor.visible&&front>0){
       const c=spot(reactor,vec(0,0,.087))
-      const k=(age<0?.68:.8)*(.97+.055*Math.sin(time*3.75)+.4*Math.exp(-(((age-.63)*7)**2)))*front
+      const k=(age<0?1.03:.8)*(.97+.055*Math.sin(time*3.75)+.4*Math.exp(-(((age-.63)*7)**2)))*front
       this.shine('arc',c,.68*reactor.scale.x,.62*reactor.scale.x,0x39c3ff,k)
       this.shine('arcBloom',c,1.18*reactor.scale.x,.053,0x9beaff,k*.46)
     }

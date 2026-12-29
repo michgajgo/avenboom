@@ -49,12 +49,12 @@ export class Stage {
   static async create(canvas:HTMLCanvasElement){
     return new Stage(canvas,await loadSuit())
   }
-  hit(x:number,y:number){
+  hit(x:number,y:number,time=performance.now()){
     if(this.pressed)return
     const hub=this.beacon
     if(hub&&Math.hypot(hub.x-x,hub.y-y)<=hub.z){
       this.pressed=true
-      this.sequence.tap(performance.now())
+      this.sequence.tap(time)
       return
     }
     this.pointer=new T.Vector2(x/innerWidth,y/innerHeight)
@@ -81,7 +81,7 @@ export class Stage {
       this.effects.reset()
     }
     this.target=f
-    this.sequence.contact(f.pressing,now,f.pressDepth)
+    this.sequence.contact(f.pressing,t,f.pressDepth)
     this.missing=false
     this.seen=now
   }
@@ -108,11 +108,11 @@ export class Stage {
   draw(t:number,video:HTMLVideoElement|null){
     const dt=t-this.lastDraw
     if(dt<13)return
-    if(this.lastDraw&&t-this.lastDraw<200){
+    if(this.lastDraw&&t-this.lastDraw<3000){
       this.cost+=t-this.lastDraw
       this.samples++
     }
-    if(this.samples>=24){
+    if(this.samples>=14||this.cost>850){
       const delay=this.cost/this.samples
       if(delay>35)this.quality=Math.max(.63,this.quality-.12)
       if(delay<20)this.quality=Math.min(1,this.quality+.045)
@@ -145,9 +145,11 @@ export class Stage {
     this.suit.syncHands()
     this.liner.draw(this.suit.parts,age)
     this.aperture.spin(age)
-    const core=this.suit.parts.Reactor.position
+    const reactor=this.suit.parts.Reactor
+    const core=vec(0,0,.075*reactor.scale.z).applyQuaternion(reactor.quaternion).add(reactor.position)
+    reactor.scale.multiplyScalar(1+.092*this.sequence.flash(t))
     this.beacon=video?vec((core.x-view.left)*innerWidth/width,(view.top-core.y)*innerHeight/height,
-      Math.max(36,.217*innerHeight/height)):undefined
+      Math.max(56,.319*innerHeight/height)):undefined
     const paint=this.suit.paint
     paint.probe(video,t)
     paint.uniforms.deployment.value=age

@@ -103,7 +103,7 @@ import('./stage').then(({Stage})=>Stage.create(canvas)).then(created=>{
 
 window.addEventListener('pointerdown',event=>{
   if(event.target===notice||!event.isPrimary)return
-  stage?.hit(event.clientX,event.clientY)
+  stage?.hit(event.clientX,event.clientY,event.timeStamp>1e12?performance.now():event.timeStamp)
 })
 window.addEventListener('pointermove',event=>{
   if(event.buttons&&event.isPrimary)stage?.move(event.clientX,event.clientY)

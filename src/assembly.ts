@@ -32,7 +32,7 @@ export function assemble(p:Part,age:number,f:Frame){
     const hub=f.bones.Pelvis.pos.clone().multiplyScalar(.274)
     hub.z=p.position.z
     p.position.lerp(hub,.65*(1-smooth(age,.26,1.18)))
-    p.scale.multiplyScalar(.69+.31*k+.037*Math.sin(k*Math.PI))
+    p.scale.multiplyScalar(.93+.07*k+.037*Math.sin(k*Math.PI))
     p.rotateZ(-1.04*(1-k))
     return
   }

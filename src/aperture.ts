@@ -29,9 +29,9 @@ export class Aperture{
     reactor.add(this.vanes)
   }
   spin(t:number){
-    this.vanes.visible=t<.97
+    this.vanes.visible=t>=0&&t<.97
     if(!this.vanes.visible)return
-    const k=.28+.72*smooth(t,.055,.96)
+    const k=.76+.24*smooth(t,.055,.96)
     this.vanes.children.forEach((seg,i)=>{
       const a=i/14*Math.PI*2+.52*k
       seg.position.copy(vec(.131*Math.cos(a),.131*Math.sin(a),.083+.001*i/14))

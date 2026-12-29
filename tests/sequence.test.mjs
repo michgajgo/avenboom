@@ -34,3 +34,19 @@ test('a second tap can travel in depth while fingertips overlap the core',()=>{
   for(const [i,d] of [.35,.36,.62,.63,.36,.35].entries())seq.contact(true,100*i,d)
   assert.ok(seq.at(510)>=0)
 })
+
+test('a hand approaching between screen taps does not swallow the second tap',()=>{
+  const seq=new Sequence()
+  seq.tap(100)
+  seq.contact(true,210)
+  seq.tap(900)
+  assert.equal(seq.at(900),0)
+})
+
+test('two quick chest taps with one frame of separation',()=>{
+  const seq=new Sequence()
+  seq.contact(true,100)
+  seq.contact(false,230)
+  seq.contact(true,300)
+  assert.equal(seq.at(300),0)
+})
