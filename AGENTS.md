@@ -7,3 +7,4 @@
 - Unity 빌드는 저장소에 UNITY_LICENSE, UNITY_EMAIL, UNITY_PASSWORD 시크릿이 있어야 GitHub Actions에서 돎.
 - Unity 실행용 C#은 Unity 6 참조 라이브러리로 형식 검사만 통과(패키지는 대체 선언). 에디터 코드·셰이더는 미검사.
 - 사용자 요청: 올리는 곳은 GitHub만.
+- 통합 주소는 /all/ (gh-pages의 안내 페이지): 기존 착용 앱, 렌더, 릴리스, 저장소 링크.
