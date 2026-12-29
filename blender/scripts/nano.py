@@ -6,7 +6,7 @@ import numpy as np
 from PIL import Image
 
 
-def bake(folder, palette, resolution=2048):
+def bake(folder, palette, resolution=4096):
     # Periodic odd-row hexagonal lattice; the height derivative wraps at both seams.
     u = np.arange(resolution, dtype=np.float32) / resolution
     x, y = u[None, :] * 56, u[:, None] * 64
@@ -15,6 +15,8 @@ def bake(folder, palette, resolution=2048):
         return np.maximum(dx, dx*.5 + dy*.866025)
     line = np.clip((np.minimum(metric(x,y), metric(x+.5,y+.5))-.42)*15, 0, 1)
     groups = dict(armor_shell='Candy', undersuit='Carbon', visor='Champagne', arc_core='Arc', repulsors='Plasma')
+    import os
+    if os.getenv('AVENBOOM_REUSE_TILES')=='1': return groups
     for group, finish in groups.items():
         v = palette[finish]
         rgb = np.array(list(bytes.fromhex(v['color'][1:])), dtype=np.float32) / 255
@@ -30,6 +32,7 @@ def bake(folder, palette, resolution=2048):
         write('BaseColor',albedo)
         write('Metallic',v['metallic']*(1-.06*line))
         write('Roughness',v['roughness']+.14*line)
+        write('AO',1.-.52*line)
         write('Coat',v['coat']*(1-.22*line))
         write('Emissive',albedo if v['glow'] else np.zeros_like(albedo))
         slope = [(np.roll(line,1,i)-np.roll(line,-1,i))*strength for i in (1,0)]

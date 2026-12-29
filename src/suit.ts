@@ -31,6 +31,11 @@ async function geometry(file:string){
         rgb[k*3]=m[0];rgb[k*3+1]=m[1];rgb[k*3+2]=m[2]
         finish[k*2]=m[3];finish[k*2+1]=m[4]
       }
+      if(file.endsWith('mark50.glb')){
+        const uv=geo.attributes.uv, lock=new Float32Array(count)
+        for(let k=0;k<count;k++)lock[k]=arrival(pivot.name,uv.getX(k)-.5,uv.getY(k)-.5,.31)
+        geo.setAttribute('lockTime',new T.BufferAttribute(lock,1))
+      }
       geo.setAttribute('activation',new T.BufferAttribute(activation,1))
       geo.setAttribute('pigment',new T.BufferAttribute(rgb,3))
       geo.setAttribute('finish',new T.BufferAttribute(finish,2))
@@ -44,7 +49,7 @@ async function geometry(file:string){
   return shapes
 }
 // Batch rigid pieces by texture. Each vertex has exactly one panel index.
-// A separate radial scale keeps padding independent of the calibrated bone length.
+// Each panel has a uniform scale. Limb calibration only moves the sockets.
 function batch(root:T.Group,parts:Parts,material:T.ShaderMaterial){
   const panels=Object.values(parts).filter(p=>p.material===material)
   const transform=new Float32Array(panels.length*4)
@@ -99,12 +104,13 @@ export async function loadSuit(lite=false){
     }
     return {material,enhance}
   }
-  const [{scene},body,mask,kit]=await Promise.all([
-    new GLTFLoader().loadAsync('./armor/suit.glb'),atlas('body'),atlas('mask'),geometry('./armor/kit.glb')
+  const [{scene},body,mask,kit,shell]=await Promise.all([
+    new GLTFLoader().loadAsync('./armor/suit.glb'),atlas('body'),atlas('mask'),geometry('./armor/kit.glb'),geometry('./armor/mark50.glb')
   ])
   for(const child of scene.children){
     if(!(child instanceof T.Mesh))continue
     const name=child.name
+    if(shell.has(name))continue
     const g=child.geometry as T.BufferGeometry
     const pos=g.attributes.position, activation=new Float32Array(pos.count)
     for(let i=0;i<pos.count;i++)activation[i]=arrival(name,pos.getX(i),pos.getY(i),pos.getZ(i))
@@ -115,13 +121,25 @@ export async function loadSuit(lite=false){
     parts[name]=part
   }
   for(const [name,g] of kit)parts[name]=new T.Mesh(g,paint.material)
-  const materials=[body.material,mask.material,paint.material]
+  const detail={value:null as T.Texture|null}
+  const ceramic=new T.ShaderMaterial({
+    vertexShader:paint.material.vertexShader,fragmentShader:paint.material.fragmentShader,
+    uniforms:{...paint.uniforms,detail},defines:{SHELL:1}
+  })
+  for(const [name,g] of shell)parts[name]=new T.Mesh(g,ceramic)
+  parts.Trigger=new T.Mesh(shell.get('Reactor')!,paint.material)
+  const materials=[body.material,mask.material,ceramic,paint.material]
+  const plates=batch(root,parts,ceramic)
   const armor=batch(root,parts,body.material)
   const helmet=batch(root,parts,mask.material)
-  const sync=(visible:boolean)=>{armor(visible);helmet(visible)}
+  const sync=(visible:boolean)=>{armor(visible);helmet(visible);plates(visible)}
   if(lite)paint.uniforms.economy.value=1
   const enhance=()=>{
-    void Promise.all([body.enhance(),mask.enhance()]).then(()=>{
+    const relief=maps.loadAsync('./armor/coat-normal.webp').then(map=>{
+      map.wrapS=map.wrapT=T.RepeatWrapping
+      detail.value=map
+    })
+    void Promise.all([body.enhance(),mask.enhance(),relief]).then(()=>{
       paint.uniforms.normalMaps.value=1
     }).catch(()=>console.warn('Using vertex normals'))
     paint.loadFinish()

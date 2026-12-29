@@ -182,8 +182,10 @@ for name,groups in parts.items():
             xyz = rot.apply(axes(p[ids]))
             xyz -= (xyz.min(0)+xyz.max(0))/2
             xyz /= [510,np.ptp(xyz[:,1])/.089,510]
-            xyz[:,1] -= .042
-            panel('Finger'+name[5]+str(3*int(name[6])+k),xyz,rot.apply(axes(n[ids])),u[ids],ix)
+            # Author each phalanx at its rest length. No animated stretching.
+            length=[.066,.083,.094,.086,.068][int(name[6])]*[1,.81,.67][k]
+            xyz[:,1] = (xyz[:,1]-.042)*length/.084
+            panel('Finger'+name[5]+str(3*int(name[6])+k),xyz,rot.apply(axes(n[ids]))*[1,.084/length,1],u[ids],ix)
         continue
     ids,ix = np.unique(faces,return_inverse=True)
     points = axes(p[ids]-pivots[name])/492
@@ -205,4 +207,4 @@ with (out/'suit.glb').open('wb') as f:
     f.write(struct.pack('<I4s',len(blob),b'BIN\0'))
     f.write(blob)
 finish(image,'body',2048)
-finish(read(helmet)[2],'mask',1024)
+finish(read(helmet)[2],'mask',2048)

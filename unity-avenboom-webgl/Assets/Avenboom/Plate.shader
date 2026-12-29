@@ -41,15 +41,14 @@ half4 Frag(Varyings input):SV_Target {
     art.rgb*=tint*clamp(.8+.4*_LightMatch.x+_LightMatch.y*(view.y-.5),.68,1.31);
     float depth=LinearDepthToEyeDepth(SampleSceneDepth(uv));
     bool occupied=depth<_ProjectionParams.z*.995;
-    if(_Age>=4.2&&_Open<=0)return half4(occupied?art.rgb:empty,1);
-    float mask=max(Ring(src,.008),Ring(src,.018)*.86);
+    float mask=max(Ring(src,.006),max(Ring(src,.014)*.91,Ring(src,.023)*.56));
     float2 q=(view-_Core.xy)/max(_Core.zw,.001);
     float onset=q.y>.48?lerp(2.80,3.85,saturate(q.y-.48)):
         q.y< -1.2?lerp(1.45,2.95,saturate((-q.y-1.2)/2.4)):min(1.75,.05+length(q)*1.08);
     float edge=_Age-onset;
     float coverage=smoothstep(.024,.65,mask)*smoothstep(-.045,.08,edge)*smoothstep(0,.14,_Age);
     half3 raw=SAMPLE_TEXTURE2D(_Live,sampler_LinearClamp,video).rgb;
-    half3 bg=lerp(raw,empty,max(coverage,smoothstep(3.85,4.2,_Age)));
+    half3 bg=lerp(raw,empty,max(coverage,smoothstep(.02,.51,mask)*smoothstep(3.85,4.2,_Age)));
     bg+=half3(.24,.71,1)*exp(-abs(edge)*42)*mask*.55*saturate(_Age*8);
     float showFace=(1-smoothstep(.87,1,length((view-_Face.xy)/max(_Face.zw,.0001))))*
         (1-smoothstep(.92,1,length((view-_Opening.xy)/max(_Opening.zw,.0001))))*_Open;

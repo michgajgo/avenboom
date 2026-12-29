@@ -5,16 +5,16 @@ import {SEALED} from './sequence.ts'
 
 // Base coat (sRGB), micro-roughness and clear-coat response.
 export const finishes: Record<string,number[]> = {
-  Candy:[.555,.032,.062,.18,.93], Crimson:[.454,.024,.049,.23,.82],
-  Ruby:[.68,.044,.051,.18,.97], Wine:[.32,.026,.048,.29,.7],
-  Champagne:[.82,.653,.422,.31,.78], Bronze:[.65,.36,.13,.34,.59],
-  Titanium:[.65,.67,.71,.25,.68], Steel:[.29,.32,.36,.33,.53],
+  Candy:[128/255,21/255,26/255,.20,1], Crimson:[111/255,18/255,23/255,.22,1],
+  Ruby:[138/255,23/255,28/255,.18,1], Wine:[91/255,15/255,18/255,.24,1],
+  Champagne:[203/255,166/255,79/255,.23,.84], Bronze:[184/255,146/255,66/255,.27,.77],
+  Titanium:[138/255,146/255,156/255,.29,.68], Steel:[42/255,45/255,50/255,.34,.53],
   Carbon:[.095,.10,.123,.54,.29], Gap:[.027,.029,.04,.67,.08],
   Arc:[.88,1,1,-1,0], Plasma:[.29,.85,1,-1,0],
 }
 
 const vertexShader = /*glsl*/`
-  #ifdef ATLAS
+  #if defined(ATLAS) || defined(SHELL)
     attribute float panel;
     uniform vec4 transform[PANEL_COUNT],orientation[PANEL_COUNT];
     uniform vec2 radial[PANEL_COUNT];
@@ -24,6 +24,9 @@ const vertexShader = /*glsl*/`
   #endif
   attribute vec3 pigment;
   attribute float activation;
+  #ifdef SHELL
+    attribute float lockTime;
+  #endif
   uniform float deployment;
   attribute vec2 finish;
   varying vec3 n, base, p, local;
@@ -33,25 +36,33 @@ const vertexShader = /*glsl*/`
     onset=activation;
     vec3 norm=normal;
     vec4 vertex=vec4(position,1.);
-    if(onset>=0. && deployment<${SEALED}){
-      float d=deployment-onset;
-      // Expand the metal along the bone without separating joint ends.
-      float latch=smoothstep(-.34,.13,d);
-      float swell=sin(latch*3.14159265);
-      vertex.xyz+=norm*(.022*swell-.019*(1.-latch));
-      vertex.xz*=.974+.026*latch;
-    }
-    #ifdef ATLAS
+    #ifdef SHELL
+      // Socket coordinates are constant over each loose bevelled plate.
+      // Slide it tangentially, overshoot by 2 mm and seat it as one piece.
+      vec2 socket=uv-.5;
+      if(onset>=0. && deployment<${SEALED}){
+        float d=deployment-lockTime;
+        float slide=1.-smoothstep(-.16,.065,d)-.095*sin(3.14159*smoothstep(.01,.14,d));
+        vertex.xyz+=vec3(-.028*clamp(socket.x*3.,-1.,1.),.044,.009)*slide;
+      }
+    #endif
+    #if defined(ATLAS) || defined(SHELL)
       int id=int(panel);
       vec4 pose=transform[id],q=orientation[id];
       vertex.xz*=radial[id];
       norm.xz/=radial[id];
       vertex.y*=pose.w;
       norm.y/=pose.w;
+      norm=normalize(norm);
       vertex.xyz=rotatePanel(vertex.xyz,q)+pose.xyz;
       norm=rotatePanel(norm,q);
-      atlasUV=uv;
-      base=vec3(0.);coating=vec2(0.);
+      #ifdef SHELL
+        atlasUV=(position.xy+position.z*vec2(.42,.24))*.63;
+        base=pigment;coating=finish;
+      #else
+        atlasUV=uv;
+        base=vec3(0.);coating=vec2(0.);
+      #endif
     #else
       base=pigment;coating=finish;
       atlasUV=vec2(0.);
@@ -72,10 +83,8 @@ const fragmentShader = /*glsl*/`
   uniform float direction, live, power, economy, gradientY, temperature, eyePower;
   uniform vec2 beamPos[2];
   uniform sampler2D mirror, studio;
-  #ifdef ATLAS
   uniform sampler2D albedo, surface, detail;
   uniform float normalMaps;
-  #endif
   uniform float deployment, detailed;
   uniform float beamStrength[2];
   float hash(vec2 p){
@@ -91,6 +100,17 @@ const fragmentShader = /*glsl*/`
     vec2 q=abs(vec2(dot(r,u),dot(r,v)))-halfSize;
     float d=length(max(q,0.))+min(max(q.x,q.y),0.);
     return (1.-smoothstep(-blur,blur,d))*smoothstep(0.,.27,dot(w,r));
+  }
+  // GGX microfacet distribution, Smith visibility and Schlick Fresnel.
+  vec3 ggx(vec3 N,vec3 V,vec3 L,float r,vec3 f0){
+    vec3 H=normalize(L+V);
+    float nv=max(dot(N,V),.001),nl=max(dot(N,L),0.);
+    float nh=clamp(dot(N,H),0.,1.);
+    float a2=r*r*r*r,d=nh*nh*(a2-1.)+1.;
+    float D=a2/max(3.14159*d*d,1e-8);
+    float smith=.5/max(.001,nl*sqrt(nv*nv*(1.-a2)+a2)+nv*sqrt(nl*nl*(1.-a2)+a2));
+    vec3 F=f0+(1.-f0)*pow(clamp(1.-dot(V,H),0.,1.),5.);
+    return D*smith*F*nl;
   }
   vec3 hexCell(vec2 point){
     vec2 tile=vec2(1.,1.73205);
@@ -111,7 +131,7 @@ const fragmentShader = /*glsl*/`
       float trail=sin(plane.x*93.+local.z*18.+sin(plane.y*39.)*1.42);
       float edge=deployment-onset+.064*(r-.5)+.023*trail;
       float line=smoothstep(.395,.492,hex.z);
-      vec3 energy=mix(vec3(.4902,.9765,1.),vec3(1.,.8196,.4),smoothstep(.68,.96,r));
+      vec3 energy=mix(vec3(.68,.905,1.),vec3(.97,.976,1.),smoothstep(.68,.96,r));
       // Reveal the live wearer ahead of the advancing edge. Only the
       // narrow moving band carries the dark, interlocking underlayer.
       if(edge<-.105-.034*r)discard;
@@ -124,7 +144,7 @@ const fragmentShader = /*glsl*/`
           vec3(.14,.13,.13)*rim+vec3(.031)*r*facet;
         float wire=smoothstep(.82,1.,trail);
         float front=smoothstep(-.14,0.,edge);
-        graphite+=front*energy*(.14+.27*wire+1.7*line);
+        graphite+=front*energy*(.25+.55*wire+.83*line)+vec3(.63,.71,.81)*pow(diffuse,6.);
         gl_FragColor=vec4(graphite,1.);
         return;
       }
@@ -137,7 +157,9 @@ const fragmentShader = /*glsl*/`
       paint=texture2D(albedo,atlasUV).rgb;
       #ifdef HELMET
         float lacquer=smoothstep(.19,.31,paint.r-paint.g);
-        paint*=mix(vec3(1.09,1.,.91),vec3(1.,.29,.32),lacquer);
+        float gold=smoothstep(.10,.24,paint.g)*(1.-lacquer);
+        paint=mix(paint,vec3(.82,.66,.35),.33*gold);
+        paint*=mix(vec3(1.04,1.,.91),vec3(1.,.29,.32),lacquer);
       #else
         paint*=mix(vec3(1.79,1.19,1.17),vec3(1.38,1.21,1.05),smoothstep(.20,.36,paint.g));
       #endif
@@ -165,7 +187,7 @@ const fragmentShader = /*glsl*/`
       vec3(.68,.76,.83)*pow(max(0.,dot(refl,vec3(.52,.39,.76))),52.));
     gl_FragColor=vec4(lit+edges+seam,1.);
     #else
-    #ifdef ATLAS
+    #if defined(ATLAS) || defined(SHELL)
     if(normalMaps>.5&&economy<.5){
       // Derive the tangent frame from this panel's actual UV chart, including mirrored islands.
       vec3 ax=dFdx(p),ay=dFdy(p);
@@ -239,7 +261,16 @@ const fragmentShader = /*glsl*/`
     vec3 specTint=mix(vec3(.43)+paint*.42,paint*.71+.18,brushed*.86);
     float lacquerStrength=smoothstep(.12,.37,paint.r-paint.g);
     specTint*=mix(vec3(1.),vec3(1.,.68,.71),lacquerStrength);
-    vec3 color=diff+specTint*env*coat*.76;
+    float metallic=mix(.95,.96,brushed);
+    vec3 f0=mix(vec3(.04),pow(paint,vec3(2.2)),metallic);
+    vec3 gloss=ggx(N,V,key,rough,f0)+coat*ggx(N,V,key,.065,vec3(.04));
+    vec3 color=diff+specTint*env*coat*.67+.29*gloss/(.8+gloss);
+    float wear=smoothstep(.09,.32,length(fwidth(N)));
+    float dust=smoothstep(.38,.5,grain)*max(0.,N.y);
+    color+=wear*.05+vec3(.032,.025,.019)*dust;
+    color*=1.-.14*(1.-coat)*clamp(1.-nv,0.,1.);
+    color+=vec3(.16,.22,.32)*f*max(0.,dot(N,normalize(vec3(.7,.6,-.5))));
+    color=mix(color,white*.46,.015);
     float radial=clamp(dot(N,vec3(-.3,.4,.91)),0.,1.);
     color*=.67+.33*radial+.11*smoothstep(.18,.23,R.y);
     color=pow(max(color,vec3(0.)),vec3(1.08));

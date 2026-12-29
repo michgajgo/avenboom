@@ -3,6 +3,7 @@ Coordinates are in shoulder spans (Y up, +Z towards the lens). Each moving
 part retains its tracking pivot in both the Blender file and the exported GLB.
 """
 import bpy, bmesh, math, os, sys
+MK50 = '--mark50' in sys.argv or '--avenboom-master' in sys.argv
 HD = "--high" in sys.argv
 MASTER = '--avenboom-master' in sys.argv
 from math import cos, sin, sqrt, pi, radians, copysign
@@ -18,6 +19,11 @@ palette = {
     'Carbon': ('16181D', .36, .41), 'Gap': ('070A0E', .15, .53),
     'Arc': ('DEFFFF', 0, .12), 'Plasma': ('51DFFF', 0, .15)
 }
+if MK50:
+    palette.update(Candy=('80151A',.95,.20), Crimson=('6F1217',.95,.22),
+                   Ruby=('8A171C',.95,.18), Wine=('5B0F12',.95,.24),
+                   Champagne=('CBA64F',.96,.23), Bronze=('B89242',.96,.27),
+                   Titanium=('8A929C',.91,.29), Steel=('2A2D32',.88,.34))
 mats = {}
 for key,(col,metal,rough) in palette.items():
     m = bpy.data.materials.new(key)
@@ -31,8 +37,8 @@ for key,(col,metal,rough) in palette.items():
     if key in ('Arc','Plasma'):
         bsdf.inputs['Emission Color'].default_value=rgb
         bsdf.inputs['Emission Strength'].default_value=3
-    if key in ('Candy','Crimson','Ruby'):
-        bsdf.inputs['Coat Weight'].default_value=.4
+    if key in ('Candy','Crimson','Ruby','Wine'):
+        bsdf.inputs['Coat Weight'].default_value=1.0 if MK50 else .4
     mats[key]=m
 
 def xyz(p):
@@ -618,6 +624,30 @@ guard([(.005,.033,.034,-127,127),(-.026,.036,.036,-133,133),
        (-.064,.031,.034,-127,127)],'Candy',n=12,th=.006,bv=.0015)
 guard([(-.011,.033,.037,115,245),(-.055,.034,.033,103,257)],'Bronze',th=.006,n=8,bv=.001)
 ball((0,-.072,0),(.027,.023,.028),'Steel',12,6)
+if MK50:
+    from runpy import run_path
+    run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)),'mark50.py'),init_globals=globals())
+    if not MASTER:
+        # The web rig uses the supplied helmet and articulated gloves.
+        for key in list(groups):
+            if key in ('Visor','Cowl','Digit','PalmL','PalmR'):
+                for obj in groups.pop(key): bpy.data.objects.remove(obj,do_unlink=True)
+                bpy.data.objects.remove(parts.pop(key),do_unlink=True)
+            elif key.startswith(('Pectoral','Abs')):
+                parent='Chest' if key.startswith('Pectoral') else 'Spine'
+                for obj in groups.pop(key):
+                    obj.parent=parts[parent]
+                    groups[parent].append(obj)
+                bpy.data.objects.remove(parts.pop(key),do_unlink=True)
+        # Constant across every triangle of a bevelled piece, even across
+        # material seams. Used as a rigid travel vector by the web shader.
+        for key,objects in groups.items():
+            for obj in objects:
+                mesh=obj.data
+                mid=sum((v.co for v in mesh.vertices),Vector())/len(mesh.vertices)
+                uv=mesh.uv_layers.new(name='Socket')
+                for loop in uv.data: loop.uv=(mid.x+.5,.5-mid.z)
+        print('AVENBOOM independent pieces',sum(map(len,groups.values())))
 for name,obs in groups.items():
     with bpy.context.temp_override(active_object=obs[0],selected_editable_objects=obs):
         bpy.ops.object.join()
@@ -631,7 +661,7 @@ bpy.context.scene.unit_settings.scale_length=.405
 bpy.context.scene.world=bpy.data.worlds.new('Studio')
 bpy.context.scene.world.color=(.22,.22,.22)
 root=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if HD and not MASTER: bpy.ops.wm.save_as_mainfile(filepath=os.path.join(root,'Avenboom.blend'),compress=True)
+if HD and not MASTER and not MK50: bpy.ops.wm.save_as_mainfile(filepath=os.path.join(root,'Avenboom.blend'),compress=True)
 # Keep the editable source at full resolution. Simplify subpixel bevels
 # before baking the web model, especially those on the repeated phalanges.
 for name,obs in groups.items():
@@ -641,7 +671,7 @@ for name,obs in groups.items():
     dec=obj.modifiers.new('Web detail','DECIMATE')
     dec.ratio=.31 if name=='Digit' else .51
     obj.modifiers.move(1,0)
-if not MASTER: bpy.ops.export_scene.gltf(filepath=os.path.join(root,'public','mark-iv-hd.glb' if HD else 'mark-iv.glb'),export_apply=True,
-    export_format='GLB',export_yup=True,export_animations=False,export_texcoords=False,
+if not MASTER: bpy.ops.export_scene.gltf(filepath=os.path.join(root,'public','armor/mark50.glb' if MK50 else ('mark-iv-hd.glb' if HD else 'mark-iv.glb')),export_apply=True,
+    export_format='GLB',export_yup=True,export_animations=False,export_texcoords=MK50,
     export_cameras=False,export_lights=False,export_extras=False)
 print('Pivots',len(groups),'Source triangles',sum(len(f.vertices)-2 for obs in groups.values() for f in obs[0].data.polygons))

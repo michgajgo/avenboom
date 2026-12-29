@@ -7,7 +7,7 @@ export function transit(a:number,b:number,t:number){
 }
 export function arrival(name:string,x:number,y:number,z:number){
   const w=wave,d=Math.abs(x)
-  if(name==='Chest')return transit(w.core,w.shoulder,Math.hypot(x,y+.185,(z-.457)*.45)/.67)
+  if(name==='Chest')return transit(w.core,w.shoulder,Math.hypot(x,y+.337,(z-.421)*.45)/.67)
   if(name==='Spine')return transit(.58,1.24,.43-y+.12*d)
   if(name==='Pelvis')return transit(1.17,w.hip,.62-y+.2*d)
   if(name.startsWith('Shoulder'))return w.shoulder+.24*Math.hypot(x,y,z)-y*.17

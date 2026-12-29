@@ -46,7 +46,9 @@ export class Stage {
   private fence:WebGLSync|null=null
   private constructor(private renderer:T.WebGLRenderer,private suit:Suit,private software:boolean,low:boolean){
     const gl=renderer.getContext()
-    this.auto=automatic(/Android/i.test(navigator.userAgent),(navigator as Navigator & {deviceMemory?:number}).deviceMemory??6,gl.getParameter(gl.MAX_TEXTURE_SIZE),software)
+    const ext=gl.getExtension('WEBGL_debug_renderer_info')
+    const hardware=navigator.userAgent+' '+(ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):'')
+    this.auto=automatic(/Android/i.test(navigator.userAgent),(navigator as Navigator & {deviceMemory?:number}).deviceMemory??6,gl.getParameter(gl.MAX_TEXTURE_SIZE),software,hardware)
     this.guard=new Guard(this.auto)
     if(software){
       for(const material of suit.materials)material.defines.FAST=1
@@ -132,14 +134,18 @@ export class Stage {
       this.sequence=new Sequence()
       this.effects.reset()
     }
-    if(this.permitHD&&!this.enhanced&&this.quality!=='Saver'){
+    if((this.permitHD||this.quality==='Ultra')&&!this.enhanced&&this.quality!=='Saver'){
       this.enhanced=true
-      setTimeout(()=>this.suit.enhance(),200)
+      this.suit.enhance()
     }
     this.target=f
     if(this.calibrated)this.sequence.contact(f.pressing,t,f.pressDepth)
     this.missing=false
     this.seen=now
+  }
+  invalidate(){
+    this.size.set(0,0,0)
+    this.resize()
   }
   private resize(){
     const w=innerWidth,h=innerHeight
@@ -237,7 +243,7 @@ export class Stage {
     disc.scale.setScalar((.86+.06*this.sequence.flash(t))*(1-smooth(age,.41,.72)))
     if(age>=0&&age<.46){
       reactor.position.copy(disc.position)
-      reactor.scale.y=.01+.99*smooth(age,.16,.44)
+      reactor.scale.multiplyScalar(.01+.99*smooth(age,.16,.44))
     }
     const active=age<0?disc:reactor
     const core=vec(0,0,.071*active.scale.z).applyQuaternion(active.quaternion).add(active.position)

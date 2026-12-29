@@ -31,7 +31,7 @@ CoatOut CoatVert(CoatIn input){
     CoatOut o;
     o.world=TransformObjectToWorld(input.pos.xyz);
     o.pos=TransformWorldToHClip(o.world);
-    o.normal=TransformObjectToWorldNormal(input.normal);
+    o.normal=normalize(TransformObjectToWorldNormal(input.normal));
     o.tangent=float4(TransformObjectToWorldDir(input.tangent.xyz),input.tangent.w*GetOddNegativeScale());
     o.uv=input.uv;
     return o;
@@ -49,13 +49,13 @@ half4 CoatFrag(CoatOut i):SV_Target {
         float edge=max(abs(cell.x),dot(abs(cell),float2(.5,.866025)));
         float phase=_NanoAge-_Arrival+.16-.11*sin(i.uv.y*8)-.04*edge;
         clip(phase+.015);
-        seam=lerp(half3(.49,.976,1),half3(1,.82,.4),step(.72,frac(grid.y-cell.y)))*
+        seam=lerp(half3(.68,.905,1),half3(.97,.976,1),step(.72,frac(grid.y-cell.y)))*
              (1+4*smoothstep(.4,.495,edge))*exp(-abs(phase)*22);
     }
     SurfaceData surface=(SurfaceData)0;
     surface.albedo=_BaseColor.rgb;surface.metallic=_Metallic;surface.smoothness=_Smoothness;
     surface.occlusion=1;surface.alpha=1;surface.normalTS=half3(0,0,1);
-    surface.clearCoatMask=_Coat;surface.clearCoatSmoothness=.91;
+    surface.clearCoatMask=_Coat;surface.clearCoatSmoothness=.935;
     surface.emission=_EmissionColor.rgb+seam+rim*half3(.08,.17,.24)*_Coat;
     InputData data=(InputData)0;
     data.positionWS=i.world;data.normalWS=n;data.viewDirectionWS=v;data.bakedGI=SampleSH(n);

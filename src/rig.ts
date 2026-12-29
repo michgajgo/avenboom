@@ -26,11 +26,42 @@ const swing=(a:Vector,b:Vector,q:T.Quaternion)=>angle(delta(a,b).applyQuaternion
 // A plate always follows its parent's socket, even halfway between samples.
 const UPPER=Math.hypot(82,5,315)/492, FORE=Math.hypot(107,53,290)/492
 const THIGH=Math.hypot(46,24,573)/492, SHIN=Math.hypot(32,24,537)/492
+// Factor q into a swing perpendicular to local Y and an axial twist.
+// Constrain the two independently, including after temporal interpolation.
+function rom(name:string,q:T.Quaternion){
+  if(name==='Chest'||name==='Reactor'||name==='Visor'||name.startsWith('Finger'))return q.normalize()
+  if(/^(Fore|Shin)/.test(name)){
+    const x=2*Math.atan2(q.x*Math.sign(q.w||1),Math.abs(q.w))
+    return rotation(name.startsWith('Fore')?clamp(x,-2.61,0):clamp(x,0,2.37))
+  }
+  const [cone,roll]=name.startsWith('Upper')?[3.11,1.68]:name.startsWith('Shoulder')?[1.6,.92]:
+    name.startsWith('Boot')?[.76,.42]:name.startsWith('Thigh')?[2.27,.78]:
+    name.startsWith('Palm')?[1.28,1.56]:name==='Neck'?[.19,.29]:
+    name==='Cowl'?[.64,1.23]:name==='Pelvis'||name==='Spine'?[.23,.22]:[1.5,.4]
+  const neutral=name.startsWith('Palm')?(name.endsWith('L')?1:-1)*Math.PI/2:0
+  const axis=new T.Quaternion(0,q.y,0,q.w).normalize()
+  const bend=limit(q.clone().multiply(axis.clone().invert()),cone)
+  const rad=2*Math.atan2(axis.y,axis.w)-neutral
+  const twist=clamp(Math.atan2(Math.sin(rad),Math.cos(rad)),-roll,roll)
+  return bend.multiply(rotation(0,neutral+twist)).normalize()
+}
+// Orient the hinge plane with the upper limb, never by bending a knee or
+// elbow sideways. Reduce pole influence close to full extension.
+function hinge(root:T.Quaternion,turn:T.Quaternion,from:Vector,to:Vector,sign:number,trust:number){
+  const dir=delta(from,to).normalize().applyQuaternion(root.clone().multiply(turn).invert())
+  const plane=Math.hypot(dir.x,dir.z)
+  const azimuth=Math.atan2(sign*dir.x,sign*dir.z)
+  const influence=smooth(plane,.055,.32)*trust
+  turn.multiply(rotation(0,clamp(azimuth,-1.63,1.63)*influence))
+  return -sign*Math.atan2(plane,-dir.y)
+}
 const sizes=[.066,.083,.094,.086,.068]
 type Joint={parent?:string,anchor:Vector,local:T.Quaternion,pos:Vector,q:T.Quaternion,scale:Vector,confidence:number}
 
 export class Frame {
   fit?:Fit
+  scaleTrust=1
+  private velocities:Record<string,number>={}
   pressing=false
   pressDepth?:number
   center=vec()
@@ -50,21 +81,19 @@ export class Frame {
     b.q.premultiply(parent.q)
   }
   private link(name:string,parent:string|undefined,anchor=vec(),local=rotation(),confidence=1){
+    local=rom(name,local)
     const joint={parent,anchor,local,pos:vec(),q:rotation(),scale:vec(1,1,1),confidence}
     const fit=this.fit
     if(fit){
       const {pad,width,spine,upper,fore,thigh,shin,head}=fit
       if(/^(Upper|Shoulder|Thigh)/.test(name))anchor.x*=width
-      if(/^(Spine|Pelvis|Reactor)/.test(name))anchor.y*=spine
-      if(name==='Reactor')anchor.z*=pad
+      if(/^(Spine|Pelvis)/.test(name))anchor.y*=spine
+      if(name==='Reactor')anchor.multiplyScalar(pad)
       if(name.startsWith('Fore'))anchor.y*=upper
       if(name.startsWith('Palm'))anchor.y*=fore
       if(name.startsWith('Shin'))anchor.y*=thigh
       if(name.startsWith('Boot'))anchor.y*=shin
-      const torso=/^(Chest|Spine|Pelvis)$/.test(name)
-      const y=torso?spine:name.startsWith('Upper')?upper:name.startsWith('Fore')?fore:
-        name.startsWith('Thigh')?thigh:name.startsWith('Shin')?shin:1
-      joint.scale.set((torso?width:1)*pad,y,pad)
+      joint.scale.setScalar(pad)
       if(name==='Cowl'||name==='Visor')joint.scale.setScalar(head*pad)
     }
     this.resolve(joint)
@@ -72,7 +101,7 @@ export class Frame {
   }
   body(q:T.Quaternion,waist:T.Quaternion){
     this.link('Chest',undefined,vec(),q)
-    this.link('Reactor','Chest',vec(0,-91/492,225/492))
+    this.link('Reactor','Chest',vec(0,-.337,.421))
     const twist=limit(relative(q,waist),.46)
     this.link('Spine','Chest',vec(0,-320/492,15/492),rotation().slerp(twist,.5))
     this.link('Pelvis','Spine',vec(0,-320/492,15/492),rotation().slerp(twist,.5))
@@ -80,7 +109,7 @@ export class Frame {
   head(q:T.Quaternion){
     const local=relative(this.bones.Chest.q,q)
     const e=new T.Euler().setFromQuaternion(local,'YXZ')
-    const turn=rotation(clamp(e.x,-.55,.51),clamp(e.y,-1.14,1.14),clamp(e.z,-.48,.48))
+    const turn=rotation(clamp(e.x,-.55,.51),clamp(e.y,-1.51,1.51),clamp(e.z,-.48,.48))
     this.link('Neck','Chest',vec(),rotation().slerp(turn,.18))
     this.link('Cowl','Neck',vec(0,.548,.094),rotation().slerp(turn,.82))
     this.link('Visor','Cowl')
@@ -95,18 +124,20 @@ export class Frame {
     const lift=swing(a,b,root.clone().multiply(reference)).premultiply(reference)
     const turn=rest.slerp(lift,upperConfidence)
     const socket=vec(s*266/492,0,0)
-    const upper=this.link('Upper'+side,'Chest',socket,turn,upperConfidence)
+    const flex=hinge(root,turn,b,c,1,foreConfidence*upperConfidence)
+    this.link('Upper'+side,'Chest',socket,turn,upperConfidence)
     this.link('Shoulder'+side,'Chest',socket,rotation().slerp(turn,.48),upperConfidence)
-    const fold=limit(swing(b,c,upper.q),2.62)
-    this.link('Fore'+side,'Upper'+side,vec(0,-UPPER),rotation(-.19,0,.06*s).slerp(fold,foreConfidence),foreConfidence)
+    const fold=rotation(clamp(flex,-2.61,0))
+    this.link('Fore'+side,'Upper'+side,vec(0,-UPPER),rotation(-.19).slerp(fold,foreConfidence),foreConfidence)
     this.link('Elbow'+side,'Fore'+side,vec(),rotation().slerp(this.bones['Fore'+side].local.clone().invert(),.55),foreConfidence)
   }
   leg(side:Side,a:Vector,b:Vector,c:Vector,foot:T.Quaternion,upperConfidence=1,lowerConfidence=1){
     const s=side==='L'?-1:1
     const hip=this.bones.Pelvis.q
     const turn=rotation(-.04,0,s*.08).slerp(limit(swing(a,b,hip),2.28),upperConfidence)
-    const thigh=this.link('Thigh'+side,'Pelvis',vec(s*119/492),turn,upperConfidence)
-    const bend=rotation(.08).slerp(limit(swing(b,c,thigh.q),2.37),lowerConfidence)
+    const flex=hinge(hip,turn,b,c,-1,upperConfidence*lowerConfidence)
+    this.link('Thigh'+side,'Pelvis',vec(s*119/492),turn,upperConfidence)
+    const bend=rotation(.08).slerp(rotation(clamp(flex,0,2.37)),lowerConfidence)
     this.link('Shin'+side,'Thigh'+side,vec(0,-THIGH),bend,lowerConfidence)
     this.link('Knee'+side,'Shin'+side,vec(),rotation().slerp(bend.clone().invert(),.5),lowerConfidence)
     this.link('Boot'+side,'Shin'+side,vec(0,-SHIN),limit(relative(this.bones['Shin'+side].q,foot),.77),lowerConfidence)
@@ -131,8 +162,7 @@ export class Frame {
           const freedom=i===0?.75:j===0?.39:.11
           q=rotation(bend,0,clamp(Math.asin(clamp(v.x,-1,1)),spread-freedom,spread+freedom))
         }
-        const joint=this.link(id,parent,start,q,cloud?1:0)
-        joint.scale.y=length/.084
+        this.link(id,parent,start,q,cloud?1:0)
         start=vec(0,-length)
         parent=id
       }
@@ -159,6 +189,7 @@ export class Frame {
     const frame=new Frame()
     frame.center.copy(this.center)
     frame.unit=this.unit
+    frame.scaleTrust=this.scaleTrust
     frame.tracked=this.tracked
     frame.mode=this.mode
     frame.pressing=this.pressing
@@ -183,7 +214,7 @@ export class Frame {
     const gain=1-Math.exp(-dt*(.017+Math.min(.045,motion*.31)))
     this.center.lerp(next.center,gain)
     const ratio=clamp(next.unit/this.unit,.75,1.32)
-    this.unit*=1+(ratio-1)*(1-Math.exp(-dt*(.006+Math.min(.015,Math.abs(1-ratio)*.09))))
+    this.unit*=1+next.scaleTrust*(ratio-1)*(1-Math.exp(-dt*(.006+Math.min(.015,Math.abs(1-ratio)*.09))))
     for(const key in this.bones){
       const a=this.bones[key],b=next.bones[key]
       a.anchor.lerp(b.anchor,gain)
@@ -192,9 +223,17 @@ export class Frame {
       this.uncertain[key]=uncertain?(this.uncertain[key]??0)+dt:0
       if(!uncertain||this.uncertain[key]>245){
         const arc=a.local.angleTo(b.local)
-        const speed=uncertain?.004:.011+Math.min(.021,arc*.045)
+        // One Euro in rotation space. Shortest-arc distance is independent
+        // of quaternion sign. Cutoff is measured in Hz, velocity in rad/s.
+        const seconds=dt*.001,prev=this.velocities[key]??0
+        const velocity=prev+(Math.min(12,arc/seconds)-prev)/(1+1/(2*Math.PI*3*seconds))
+        this.velocities[key]=velocity
+        const cutoff=uncertain?.76:1.85+.68*velocity*clamp(b.confidence,0,1)
+        const weight=1/(1+1/(2*Math.PI*cutoff*seconds))
         const cap=key==='Chest'?.0058:key.startsWith('Finger')?.015:.009
-        a.local.rotateTowards(b.local,Math.min(dt*cap,arc*(1-Math.exp(-dt*speed))))
+        const filtered=a.local.clone().rotateTowards(b.local,Math.min(.29,dt*cap,arc*weight))
+        const constrained=rom(key,filtered)
+        if(a.local.angleTo(constrained)<.31)a.local.copy(constrained)
       }
       this.resolve(a)
     }
@@ -228,7 +267,10 @@ export function solve(data:Finding,aspect:number):Frame|null{
   const spineLength=hipMid.distanceTo(f.center)
   // When shoulders overlap in the image, projected torso length remains
   // measurable and is independent of yaw. No division by a vanishing span.
-  const vertical=spineLength/1.39
+  const hipsVisible=hasPose&&Math.min(pose[23].visibility??1,pose[24].visibility??1)>.42
+  const vertical=hipsVisible?spineLength/1.39:yawFactor>.54?raw/yawFactor:
+    (faceSpan>.04?faceSpan*.88:Math.hypot(raw,((pose[11]?.z||0)-(pose[12]?.z||0))*aspect))
+  f.scaleTrust=hipsVisible?1:yawFactor>.54?.42:0
   const frontal=raw/Math.max(.26,yawFactor)
   const blend=.73*smooth(yawFactor,.31,.89)
   f.unit=hasPose?T.MathUtils.lerp(vertical,clamp(frontal,.67*vertical,1.36*vertical),blend):faceSpan*.88
@@ -242,8 +284,8 @@ export function solve(data:Finding,aspect:number):Frame|null{
   const z0=(z(11)+z(12))*.5
   const joints=mark.map((v,i)=>v.sub(f.center).divideScalar(unit).setZ(clamp(z(i)-z0,-1.42,1.69)))
   const transform=(v:Vector)=>xy(v).sub(f.center).divideScalar(unit)
-  const hip=hasPose?transform(hipMid):vec(0,-1.4)
-  const confidentHip=hasPose&&Math.max(pose[23].visibility??1,pose[24].visibility??1)>.42
+  const hip=hipsVisible?transform(hipMid):vec(0,-1.4)
+  const confidentHip=hipsVisible
   hip.x=clamp(hip.x,confidentHip?-.98:-.31,confidentHip?.98:.31)
   hip.y=clamp(hip.y,-1.74,confidentHip?-.69:-1.13)
   hip.z=confidentHip?clamp((z(23)+z(24))*.5-z0,-.56,.48):0

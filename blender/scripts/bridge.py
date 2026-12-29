@@ -1,5 +1,5 @@
 """A limited, local stdio MCP bridge for the headless Blender production job."""
-import asyncio,sys,subprocess,json
+import asyncio,sys,subprocess,importlib.util
 from pathlib import Path
 from mcp.server.fastmcp import FastMCP
 from mcp import ClientSession, StdioServerParameters
@@ -10,9 +10,13 @@ server = FastMCP('avenboom-blender-headless')
 
 @server.tool()
 def blender_job(stage: str) -> str:
-    """Run one fixed Blender task. Stages: master, validate, render."""
-    entry = {'master':'build_master.py','validate':'validate.py','render':'render.py'}[stage]
-    result = subprocess.run([sys.executable, '-u', str(folder/entry)],cwd=folder.parents[1],
+    """Run one fixed Blender task. Stages: master, validate, render, web."""
+    entry = {'master':'build_master.py','validate':'validate.py','render':'render.py','web':'../../tools/forge.py'}[stage]
+    cmd = [sys.executable,'-u',str(folder/entry)]
+    if importlib.util.find_spec('bpy') is None:
+        cmd = ['blender','-b','-t','2','--factory-startup','--python-exit-code','1','-P',str(folder/entry),'--']
+    if stage=='web': cmd.append('--mark50')
+    result = subprocess.run(cmd,cwd=folder.parents[1],
                             stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=1500)
     if result.returncode: raise RuntimeError(result.stdout[-1800:])
     return '\n'.join(s for s in result.stdout.splitlines() if s.startswith('AVENBOOM '))

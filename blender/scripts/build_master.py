@@ -21,12 +21,11 @@ materials=factory['mats']
 palette={}
 for name,m in materials.items():
     color,metal,rough=factory['palette'][name]
-    color={'Candy':'7A0E12','Champagne':'C89D3C','Steel':'303640'}.get(name,color)
     rgb=tuple(int(color[i:i+2],16)/255 for i in (0,2,4))
     linear=tuple(x/12.92 if x<=.04045 else ((x+.055)/1.055)**2.4 for x in rgb)+(1,)
     coat=1. if name in ('Candy','Ruby','Crimson','Wine') else .18
     n=m.node_tree.nodes.get('Principled BSDF'); m.diffuse_color=linear
-    for key,value in [('Base Color',linear),('Coat Weight',coat),('Coat Roughness',.105)]: n.inputs[key].default_value=value
+    for key,value in [('Base Color',linear),('Coat Weight',coat),('Coat Roughness',.065)]: n.inputs[key].default_value=value
     glow=3.5 if name in ('Plasma','Arc') else 0
     palette[name]=dict(name=name,color='#'+color,metallic=metal,roughness=rough,coat=coat,glow=glow)
 
@@ -45,7 +44,7 @@ normal.colorspace_settings.name='Non-Color'
 for name,m in materials.items():
     v=palette[name]; basecolor=m.diffuse_color[:3]
     texture(name+'_Base',basecolor,False); texture(name+'_ORM',(1,v['roughness'],v['metallic']))
-    texture(name+'_Coat',(v['coat'],.105,0)); texture(name+'_Emission',basecolor if v['glow'] else (0,0,0),False)
+    texture(name+'_Coat',(v['coat'],.065,0)); texture(name+'_Emission',basecolor if v['glow'] else (0,0,0),False)
     if v['glow']: continue
     nodes=m.node_tree.nodes; links=m.node_tree.links
     img=nodes.new('ShaderNodeTexImage'); img.image=normal
@@ -69,10 +68,8 @@ for key,objects in factory['groups'].items():
     obj=objects[0]; orig=obj.matrix_world.translation.copy(); obj.parent=None
     obj.matrix_basis=Matrix.Identity(4)
     if key=='Digit': continue
-    factor=1.12 if key.startswith(('Upper','Fore','Thigh','Shin','Chest','Pectoral','Abs','Pelvis','Shoulder','Spine','Knee','Elbow')) else 1
-    obj.data.transform(Matrix.Diagonal((metal*factor,metal*factor,metal,1)))
+    obj.data.transform(Matrix.Diagonal((metal,metal,metal,1)))
     pos=orig*metal
-    if key=='Reactor':pos.y*=1.12
     if key in ('Jaw','Visor'):
         offset=Vector((0,-.017,.045 if key=='Visor' else -.036)); pos+=offset;obj.data.transform(Matrix.Translation(-offset))
     register(obj,key,pos,parent_for(key))
@@ -183,13 +180,26 @@ def glb(name,objs):
     select(objs);bpy.ops.export_scene.gltf(filepath=str(out/(name+'.glb')),use_selection=True,export_format='GLB',export_yup=True,
         export_animations=False,export_skins=True,export_all_influences=False,export_extras=True)
 
-manifest=dict(unit='m',axis='Blender Z-up, -Y front',widthScale=1.12,materials=list(palette.values()),
+manifest=dict(unit='m',axis='Blender Z-up, -Y front',widthScale=1.0,materials=list(palette.values()),
     reference=reference,tiles=groups,duration=4.2,retract=2.4,
     parts=[dict(id=k,mesh=o.name,parent=parents[k],pivot=list(pivots[k]),stage=k in gantry) for k,o in allmesh.items()],
     cues=[dict(id=k,time=t) for k,t in [('Hatch',0),('Chest',.35),('Arms',.54),('Body',1.24),('ArmsLock',1.38),('Gloves',1.75),('Legs',2.42),('Boots',2.95),('Helmet',3.85),('Visor',3.85),('Ignition',4.08),('Ready',4.2)]])
 (out/'assembly.json').write_text(json.dumps(manifest,indent=2))
 fbx('Workshop',list(allmesh.values()))
-bpy.ops.wm.usd_export(filepath=str(out/'Workshop.usdc'),selected_objects_only=True,export_animation=False)
+if 'usd_export' in dir(bpy.ops.wm):
+    bpy.ops.wm.usd_export(filepath=str(out/'Workshop.usdc'),selected_objects_only=True,export_animation=False)
+else:
+    import subprocess
+    with subprocess.Popen(['python3',str(base/'scripts/usd_mesh.py'),str(out/'Workshop.usdc')],stdin=subprocess.PIPE,text=True) as job:
+        for k,obj in allmesh.items():
+            m=obj.data
+            json.dump([obj.name,list(obj.location),[list(v.co) for v in m.vertices],
+                [p.loop_total for p in m.polygons],[l.vertex_index for l in m.loops],
+                [list(t.uv) for t in m.uv_layers.active.data],
+                [[list(a.diffuse_color[:3]),a.metallic,a.roughness] for a in m.materials],
+                [p.material_index for p in m.polygons]],job.stdin)
+            job.stdin.write('\n')
+    if job.returncode: raise RuntimeError('OpenUSD export failed')
 rig=make_rig();select([rig,*allmesh.values()]);bpy.ops.file.pack_all()
 bpy.ops.wm.save_as_mainfile(filepath=str(base/'source/Avenboom.blend'),compress=True)
 fbx('Avenboom',[rig,*allmesh.values()]);glb('Avenboom',[rig,*allmesh.values()])

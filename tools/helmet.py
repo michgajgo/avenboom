@@ -19,7 +19,7 @@ for obj in bpy.context.scene.objects:
     for tri in mesh.loop_triangles:
         for i in tri.loops:
             x, y, z = matrix @ mesh.vertices[mesh.loops[i].vertex_index].co
-            a, b, c = normal_matrix @ mesh.corner_normals[i].vector
+            a, b, c = (normal_matrix @ mesh.corner_normals[i].vector).normalized()
             u, v = uv[i].uv
             panels[panel].append((x, y, z, a, b, c, u, 1-v))
 np.savez(output, **{k: np.array(v) for k, v in panels.items()})

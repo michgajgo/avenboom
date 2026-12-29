@@ -101,7 +101,7 @@ export class MatteBuilder {
     near.fill(99)
     const center=(i:number,j:number)=>({x:(p[i].x+p[j].x)/2,y:(p[i].y+p[j].y)/2,z:0})
     const neck=center(11,12),hip=center(23,24)
-    const chest={x:.83*neck.x+.17*hip.x,y:.83*neck.y+.17*hip.y,z:0}
+    const chest={x:.76*neck.x+.24*hip.x,y:.76*neck.y+.24*hip.y,z:0}
     const head=center(7,8)
     const line=(a:Dot,b:Dot,r:number,start:number,end:number,radial=.048)=>{
       const x0=a.x*w,y0=a.y*h,dx=b.x*w-x0,dy=b.y*h-y0
@@ -163,7 +163,7 @@ export class MatteBuilder {
       if(guard>.04)occlusion=true
       control[2*i+1]=guard*255
       if(!control[2*i])control[2*i]=174
-      const body=Math.max(clamp((1.37-near[i])*4),clamp((me-.025)*10))
+      const body=Math.max(clamp(((masks.length?.86:1.37)-near[i])*4),clamp((me-.025)*10))
       covered[i]=body*255
       halo[i]=Math.max(body,clamp((other-.025)*11))*255
       if(!halo[i]&&history[4*i+3]&&!(x%5)&&!(y%5)){

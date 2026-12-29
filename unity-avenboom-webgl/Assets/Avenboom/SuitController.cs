@@ -119,7 +119,9 @@ public class SuitController:MonoBehaviour {
         }
     }
     void Calibrate(float scale,float torso){
-        if(measurements.Count>=24||frame.pose[23].v<.55f||frame.pose[24].v<.55f)return;
+        if(Mathf.Min(frame.pose[23].v,frame.pose[24].v)<.78f||
+           Mathf.Min(frame.pose[11].v,frame.pose[12].v)<.78f||
+           Mathf.Abs(pos[11].x-pos[12].x)<.82f*Vector3.Distance(pos[11],pos[12]))return;
         float Segment(int a,int b,float length){
             float sum=0;int count=0;
             for(int s=0;s<2;s++)if(Mathf.Min(frame.pose[a+s].v,frame.pose[b+s].v)>.5f){sum+=Vector3.Distance(pos[a+s],pos[b+s]);count++;}
@@ -128,20 +130,18 @@ public class SuitController:MonoBehaviour {
         float head=frame.face.Length>=478?Vector3.Distance(World(frame.face[234]),World(frame.face[454]))/(.165f*scale):1;
         measurements.Add(new[]{Vector3.Distance(pos[11],pos[12])/(.4155f*scale),torso/(.567f*scale),
             Segment(11,13,.30f),Segment(13,15,.271f),Segment(23,25,.433f),Segment(25,27,.425f),head});
-        if(measurements.Count!=24)return;
-        float Median(int col){var values=measurements.ConvertAll(row=>row[col]);values.Sort();return Mathf.Clamp((values[11]+values[12])*.5f,.86f,1.17f);}
+        if(measurements.Count>36)measurements.RemoveAt(0);
+        if(measurements.Count<8)return;
+        float Median(int col){var values=measurements.ConvertAll(row=>row[col]);values.Sort();int i=values.Count/2;return Mathf.Clamp((values[i]+values[(values.Count-1)/2])*.5f,.93f,1.08f);}
         float width=Median(0),body=Median(1),upper=Median(2),fore=Median(3),thigh=Median(4),shin=Median(5),skull=Median(6);
         foreach(var p in spec.parts){
             if(p.stage)continue;
             string k=p.id;var a=anchors[k];
             if(k.StartsWith("Upper")||k.StartsWith("Thigh"))a.x*=width;
             float length=k.StartsWith("Fore")?upper:k.StartsWith("Palm")?fore:k.StartsWith("Shin")?thigh:k.StartsWith("Boot")?shin:k=="Spine"||k=="Chest"?body:1;
-            a.y*=length;joint[k].localPosition=a;
-            string name=k.StartsWith("Inner")?p.parent:k;
-            bool trunk=name=="Spine"||name=="Chest"||name=="Pelvis";
-            float y=trunk?body:name.StartsWith("Upper")?upper:name.StartsWith("Fore")?fore:name.StartsWith("Thigh")?thigh:name.StartsWith("Shin")?shin:1;
-            var size=name=="Visor"||name=="Jaw"||name=="Cowl"?Vector3.one*skull:new Vector3(trunk?width:1,y,1);
-            mesh[k].localScale=Vector3.Scale(meshScale[k],size)*1.06f;
+            a.y*=length;joint[k].localPosition=Vector3.Lerp(joint[k].localPosition,a,.09f);
+            float pad=k=="Visor"||k=="Jaw"||k=="Cowl"?1.06f*skull:1.06f;
+            mesh[k].localScale=Vector3.Lerp(mesh[k].localScale,meshScale[k]*pad,.09f);
         }
     }
     public void Receive(string json){
@@ -217,7 +217,7 @@ public class SuitController:MonoBehaviour {
             var k=p.id;var obj=mesh[k];float sign=k.Contains("L")?-1:1;
             if(p.stage){
                 bool hatch=k.StartsWith("Hatch");bool deck=k=="Deck";
-                obj.gameObject.SetActive(status<0||t>0);
+                obj.gameObject.SetActive(status<0);
                 if(hatch)obj.localPosition=rest[k]+Vector3.right*sign*(Ramp(t,0,.35f)-1)*.55f;
                 if(!deck&&!hatch){var arm=joint[k];float approach=Ramp(t,.15f,.55f)-Ramp(t,3.37f,.8f);
                     if(k.StartsWith("Boom"))arm.localRotation=Quaternion.Euler(0,0,sign*75*(1-approach));
@@ -225,6 +225,10 @@ public class SuitController:MonoBehaviour {
                     if(k.StartsWith("Clamp"))arm.localRotation=Quaternion.Euler(22*Mathf.Cos(4*t)*approach,0,0);
                 }continue;
             }
+            // Translate the panel once in its own socket, including all submeshes.
+            float phase=t-arrival[k];
+            float slide=1-Ramp(phase,-.16f,.225f)-.095f*Mathf.Sin(Mathf.PI*Ramp(phase,.01f,.13f));
+            obj.localPosition=rest[k]+new Vector3(-.011f*sign,.018f,.004f)*(t>=Sealed?0:slide);
             obj.gameObject.SetActive(k=="Reactor"?Tracking||status<0||t>0:t>arrival[k]-.31f);
         }
     }

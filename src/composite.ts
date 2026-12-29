@@ -15,7 +15,7 @@ const vertexShader=`
 `
 const fragmentShader=`
   uniform sampler2D cameraFrame,clean,control,plate;
-  uniform float age,opening,tilt;
+  uniform float age,opening,tilt,hasPlate;
   uniform vec4 face,feet;
   uniform vec2 shadow;
   varying vec2 sampleUV;
@@ -37,21 +37,22 @@ const fragmentShader=`
       float c=cos(tilt),s=sin(tilt);
       vec2 f=mat2(c,-s,s,c)*d/max(vec2(.0001),face.zw);
       float a=(1.-smoothstep(.82,1.,length(f)))*opening;
-      if(age<${SEALED})a=max(a,texture2D(control,sampleUV).g*(1.-closed));
+      a=max(a,texture2D(control,sampleUV).g);
       if(a<.008)discard;
       gl_FragColor=vec4(texture2D(cameraFrame,sampleUV).rgb,a);
     #else
-      vec3 room=texture2D(plate,sampleUV).rgb;
+      vec4 fill=texture2D(clean,sampleUV);
+      vec3 room=hasPlate>.5?texture2D(plate,sampleUV).rgb:fill.rgb;
       room*=1.-.39*smoothstep(2.58,2.96,age)*max(contact(feet.xy),contact(feet.zw));
-      // No live sample or instance mask in the fully sealed background path.
-      if(age>=${SEALED}){gl_FragColor=vec4(room,1.);return;}
-      float mask=max(texture2D(clean,sampleUV).a,max(ring(.008),ring(.018)*.84));
+      float nearEdge=max(fill.a,ring(.006));
+      float feather=max(ring(.014)*.38,ring(.023)*.14);
+      float mask=max(nearEdge,feather);
       float onset=texture2D(control,sampleUV).r*255./60.;
       float edge=age-onset;
       float wipe=smoothstep(-.087,.054,edge)*smoothstep(.035,.70,mask);
       vec3 live=texture2D(cameraFrame,sampleUV).rgb;
       vec3 glow=vec3(.34,.84,1.)*mask*exp(-abs(edge)*43.)*.42*(1.-closed);
-      gl_FragColor=vec4(mix(live,room,max(closed,wipe))+glow,1.);
+      gl_FragColor=vec4(mix(live,room,max(closed*smoothstep(.04,.78,mask),wipe))+glow,1.);
     #endif
   }
 `
@@ -73,7 +74,7 @@ export class Composite {
   private uniforms={
     crop:{value:new T.Vector2(1,1)},age:{value:-1},
     cameraFrame:{value:texture()},
-    plate:{value:texture()},opening:{value:0},tilt:{value:0},
+    hasPlate:{value:0},plate:{value:texture()},opening:{value:0},tilt:{value:0},
     face:{value:new T.Vector4()},feet:{value:new T.Vector4()},shadow:{value:new T.Vector2()},
     control:{value:field(new Uint8Array(2),1,1,2)},
     clean:{value:field(new Uint8Array(4),1,1,4)}
@@ -84,7 +85,7 @@ export class Composite {
   private aspect=1
   private occlusion=false
   private captured=false
-  get calibrated(){return this.captured}
+  get calibrated(){return !!this.source}
   capture(frame:ImageBitmap|HTMLCanvasElement,aspect:number){
     const canvas=document.createElement('canvas')
     canvas.width=frame.width;canvas.height=frame.height
@@ -113,7 +114,7 @@ export class Composite {
   }
   accept(frame:ImageBitmap|HTMLCanvasElement,layer:Layer,aspect:number,face:Dot[],p:Dot[]){
     const u=this.uniforms
-    if(!this.back.visible&&Math.abs(this.aspect-aspect)>.02)this.captured=false
+    if(Math.abs(this.aspect-aspect)>.02)this.captured=false
     if(face.length>=468){
       const [a,b,c,d]=[face[234],face[454],face[10],face[152]]
       const angle=Math.atan2((b.y-a.y)/aspect,b.x-a.x)
@@ -152,10 +153,11 @@ export class Composite {
     this.occlusion=layer.occlusion
   }
   show(age:number,opening=0){
-    this.back.visible=!!this.source&&this.captured&&age>=0
+    this.back.visible=!!this.source&&age>=0
     const u=this.uniforms
+    u.hasPlate.value=Number(this.captured)
     u.opening.value=u.face.value.z>0?opening:0
-    this.front.visible=this.back.visible&&((age<SEALED&&this.occlusion)||u.opening.value>0)
+    this.front.visible=this.back.visible&&(this.occlusion||u.opening.value>0)
     this.uniforms.age.value=age
     const ratio=(innerWidth/innerHeight)/this.aspect
     this.uniforms.crop.value.set(Math.min(1,ratio),Math.min(1,1/ratio))

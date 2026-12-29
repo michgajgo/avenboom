@@ -42,8 +42,8 @@ export class Liner {
       o.updateMatrix()
       g.setMatrixAt(g.count++,o.matrix)
     }
-    const upper=smooth(age,.87,1.13)
-    const lower=smooth(age,1.63,2.1)
+    const upper=smooth(age,.60,1.01)
+    const lower=smooth(age,1.46,2.03)
     const fingers=smooth(age,1.42,1.75)
     const cuff=(a:T.Vector3,b:T.Vector3,r:number)=>{
       span(a,b,r)
@@ -57,34 +57,36 @@ export class Liner {
       const a=p['Upper'+s].position,b=p['Fore'+s].position,h=p['Palm'+s].position
       const t=p['Thigh'+s].position,k=p['Knee'+s].position,f=p['Boot'+s].position
       cuff(waist,t,.16*smooth(age,1.28,1.54))
-      cuff(t,k,.137*lower)
-      span(k,k,.131*lower)
-      cuff(k,f,.083*smooth(age,2.09,2.63))
+      cuff(t,t.clone().lerp(k,lower),.137*smooth(age,1.47,1.66))
+      span(k,k,.131*smooth(age,1.95,2.07))
+      cuff(k,k.clone().lerp(f,smooth(age,2.05,2.64)),.083*smooth(age,2.05,2.24))
       span(f,f,.115*smooth(age,2.52,2.71))
       const hinge=vec(0,0,-.036).applyQuaternion(p['Elbow'+s].quaternion).add(b)
-      cuff(a,hinge,.107*upper)
-      span(hinge,hinge,.111*upper)
-      cuff(hinge,h,.083*smooth(age,1.01,1.43))
+      cuff(a,a.clone().lerp(hinge,upper),.107*smooth(age,.61,.81))
+      span(hinge,hinge,.111*smooth(age,.92,1.05))
+      cuff(hinge,hinge.clone().lerp(h,smooth(age,1.02,1.43)),.091*smooth(age,1.02,1.21))
       span(h,h,.085*smooth(age,1.3,1.48))
       span(a,p['Shoulder'+s].position,.177*smooth(age,.48,.71))
       cuff(c,a,.143*smooth(age,.42,.69))
       cuff(c.clone().lerp(waist,.28),a,.129*smooth(age,.56,.85))
       for(let i=0;i<15;i++){
         const digit=p['Finger'+s+i]
-        const tip=vec(0,-.084*digit.scale.y).applyQuaternion(digit.quaternion).add(digit.position)
+        const length=[.066,.083,.094,.086,.068][Math.floor(i/3)]*[1,.81,.67][i%3]
+        const tip=vec(0,-length).applyQuaternion(digit.quaternion).add(digit.position)
         span(digit.position,tip,fingers*(i<3?.028:i>=12?.021:.026))
       }
     }
-    const torso=smooth(age,.7,1.38)
-    span(c.clone().lerp(waist,.24),waist.clone().lerp(c,.12),.315*torso,.217*torso)
+    const torso=smooth(age,.68,1.01)
+    span(c.clone().lerp(waist,.24),c.clone().lerp(waist,.24+.64*smooth(age,.73,1.32)),.315*torso,.217*torso)
     for(let i=1;i<=6;i++){
       const at=c.clone().lerp(waist,i/7)
-      span(at,at,.319*torso,.213*torso)
+      const reach=smooth(age,.48+i*.117,.66+i*.117)
+      span(at,at,.319*reach,.213*reach)
     }
     const collar=vec(0,.18,0).applyQuaternion(p.Neck.quaternion)
-    const skull=vec(0,-.055,-.065).applyQuaternion(p.Cowl.quaternion).add(p.Cowl.position)
+    const skull=vec(0,-.155,-.066).applyQuaternion(p.Cowl.quaternion).add(p.Cowl.position)
     cuff(c,collar,.15*smooth(age,2.78,3.01))
-    cuff(collar,skull,.148*smooth(age,2.96,3.36))
+    cuff(collar,skull,.157*smooth(age,2.96,3.36))
     g.instanceMatrix.needsUpdate=true
   }
 }

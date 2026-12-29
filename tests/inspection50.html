@@ -1,0 +1,28 @@
+<!doctype html><link rel="icon" href="data:,"><base href="/"><style>*{margin:0}body{background:radial-gradient(ellipse at 45% 38%,#78909f,#1a2733 82%)}#fx{position:fixed;inset:0;width:100%;height:100%}</style><canvas id="fx"></canvas>
+<script type=module>
+import {Stage} from '/src/stage.ts'
+import {studio} from '/src/rig.ts'
+const stage=window.stage=await Stage.create(document.querySelector('canvas'))
+stage.software=false
+for(const mat of stage.suit.materials)delete mat.defines.FAST
+stage.choose('Ultra')
+let tick=50000
+window.renderFrame=async(yaw,age,zoom=.19)=>{
+  stage.reset()
+  stage.choose('Ultra')
+  const t=tick+=30000
+  const f=studio(0,yaw*Math.PI/180)
+  f.unit=zoom
+  f.center.set(0,zoom>.2?.1:.293,0)
+  stage.receive(f,t,t)
+  stage.sequence.tap(t-250);stage.sequence.tap(t)
+  stage.seen=t+age*1000
+  stage.previous=4.2;stage.lid=0
+  stage.draw(t+age*1000,{videoWidth:innerWidth,videoHeight:innerHeight})
+  const gl=stage.renderer.getContext()
+  gl.finish()
+  return [gl.getError(),stage.renderer.info.render.triangles,stage.suit.paint.uniforms.normalMaps.value]
+}
+await window.renderFrame(0,4.2)
+window.ready=true
+</script>

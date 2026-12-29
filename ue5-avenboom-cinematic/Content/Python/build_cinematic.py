@@ -95,13 +95,13 @@ def master(mpc, inner=False):
     color = node(unreal.MaterialExpressionVectorParameter, -950, -730, parameter_name='Paint',
                  default_value=unreal.LinearColor(.25,.01,.015,1))
     connect(color, prop.MP_BASE_COLOR)
-    connect(scalar('Metal',.94,-570),prop.MP_METALLIC)
-    connect(scalar('Rough',.19,-400),prop.MP_ROUGHNESS)
+    connect(scalar('Metal',.95,-570),prop.MP_METALLIC)
+    connect(scalar('Rough',.20,-400),prop.MP_ROUGHNESS)
     if inner:
         connect(node(unreal.MaterialExpressionConstant3Vector,-540,-230,constant=unreal.LinearColor(.008,.013,.021,1)),prop.MP_SUBSURFACE_COLOR)
     else:
         connect(scalar('Coat',1.,-230),prop.MP_CUSTOM_DATA0)
-        connect(scalar('CoatRough',.1,-85),prop.MP_CUSTOM_DATA1)
+        connect(scalar('CoatRough',.065,-85),prop.MP_CUSTOM_DATA1)
         connect(scalar('Brush',.32,-910),prop.MP_ANISOTROPY)
     channels = {k:node(unreal.MaterialExpressionCollectionParameter,-1200,500+i*160,
                        collection=mpc,parameter_name=k) for i,k in enumerate(('Age','Power','Eyes'))}
@@ -109,10 +109,16 @@ def master(mpc, inner=False):
                   Arrival=scalar('Arrival',-1.,255))
     connect(custom(80,'return Arrival<=0||Age>=4.2?1.0:step(-.025,d);',common,
                    unreal.CustomMaterialOutputType.CMOT_FLOAT1),prop.MP_OPACITY_MASK)
-    connect(custom(390,'return N*front*(.47+.52*border);',dict(**common,
-                   N=node(unreal.MaterialExpressionVertexNormalWS,-910,1110))),prop.MP_WORLD_POSITION_OFFSET)
+    # All vertices in a panel share one translation in centimetres.
+    latch = '''
+float phase=Age-Arrival;
+float slide=1-smoothstep(-.16,.065,phase)-.095*sin(3.14159*smoothstep(.01,.14,phase));
+return (Arrival<=0||Age>=4.2)?float3(0,0,0):float3(0,.36,1.78)*slide;
+'''
+    connect(custom(390,latch,common),prop.MP_WORLD_POSITION_OFFSET)
+    connect(custom(580,'return normalize(float3(cell*.14*border,1.));',common),prop.MP_NORMAL)
     emissive = '''
-float3 energy=lerp(float3(.49,.976,1),float3(1,.82,.4),step(.7,frac(grid.y-cell.y)));
+float3 energy=lerp(float3(.68,.905,1),float3(.97,.976,1),step(.7,frac(grid.y-cell.y)));
 return front*energy*(.45+5*border)+Fresnel*float3(.045,.09,.13)+Paint.rgb*Glow*lerp(Power,Eyes,IsEye);
 '''
     connect(custom(820,emissive,dict(**common,Paint=color,Glow=scalar('Glow',0.,1270),IsEye=scalar('IsEye',0.,1450),

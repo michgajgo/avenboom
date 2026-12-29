@@ -95,3 +95,64 @@ test('a sustained turn is accepted even after a discontinuity',()=>{
   for(let i=0;i<50;i++)f.follow(solve(sample(2.75),aspect),22)
   assert.ok(vec(0,0,1).applyQuaternion(f.bones.Chest.q).z<-.9)
 })
+
+test('overhead, crossed arms, 90 degree head turn and missing hips stay rigid',()=>{
+  const f=solve(sample(0),aspect)
+  const root=f.unit
+  for(let i=0;i<320;i++){
+    const a=i*Math.PI/80
+    const goal=sample(a)
+    goal.fit={pad:1.06,head:1.06,spine:.93,width:1.08,upper:.94,fore:1.06,thigh:1.03,shin:1.08}
+    for(let j=0;j<2;j++){
+      const s=2*j-1
+      const x=Math.sin(a)*s
+      goal.pose[13+j].x=.5+.26*x
+      goal.pose[13+j].y=.28+.2*Math.cos(a)
+      goal.pose[15+j].x=.5-.3*x
+      goal.pose[15+j].y=.28+.27*Math.cos(a)
+      if(i%80>20&&i%80<60)goal.pose[23+j]= {x:0,y:2,z:.1,visibility:0}
+    }
+    const target=solve(goal,aspect)
+    const q=target.bones.Chest.q.clone()
+    target.head(q.multiply(q.clone().setFromAxisAngle(vec(0,1),Math.PI/2)))
+    const before=Object.values(f.bones).map(b=>b.q.clone())
+    f.follow(target,16.667)
+    close(f.unit,root,.001)
+    let j=0
+    for(const [key,b] of Object.entries(f.bones)){
+      assert.ok([...b.pos.toArray(),...b.q.toArray(),...b.scale.toArray()].every(Number.isFinite),key)
+      close(b.q.length(),1)
+      close(b.scale.x,b.scale.y);close(b.scale.y,b.scale.z)
+      assert.ok(b.q.angleTo(before[j++])<1,key)
+      if(key.startsWith('Fore'))assert.ok(b.local.x<=1e-7&&b.local.angleTo(q.clone().identity())<=2.61001)
+      if(key.startsWith('Shin'))assert.ok(b.local.x>=-1e-7&&b.local.angleTo(q.clone().identity())<=2.37001)
+    }
+  }
+})
+
+test('each Mark 50 triangle has a rigid latch and normalized shading normals',()=>{
+  const shader=readFileSync('src/metal.ts','utf8')
+  assert.doesNotMatch(shader,/swell|vertex\.xyz\s*\+=\s*norm/)
+  assert.match(shader,/norm\.y\s*\/=\s*pose\.w;\s*norm\s*=\s*normalize\(norm\);/)
+  const b=readFileSync('public/armor/mark50.glb'),end=20+b.readUInt32LE(12)
+  const gltf=JSON.parse(b.toString('utf8',20,end))
+  function buffer(id){
+    const a=gltf.accessors[id],v=gltf.bufferViews[a.bufferView]
+    const Type={5123:Uint16Array,5125:Uint32Array,5126:Float32Array}[a.componentType]
+    return new Type(b.buffer,b.byteOffset+end+8+(v.byteOffset??0)+(a.byteOffset??0),a.count*({VEC2:2,VEC3:3}[a.type]??1))
+  }
+  const sockets=new Set()
+  for(const m of gltf.meshes)for(const {attributes:a,indices} of m.primitives){
+    const normal=buffer(a.NORMAL),uv=buffer(a.TEXCOORD_0),ix=buffer(indices)
+    for(let j=0;j<ix.length;j+=3){
+      const u=uv[ix[j]*2],v=uv[ix[j]*2+1]
+      sockets.add(m.name+' '+u+' '+v)
+      for(const id of [ix[j+1],ix[j+2]]){close(u,uv[id*2],1e-4);close(v,uv[id*2+1],1e-4)}
+    }
+    for(let j=0;j<normal.length;j+=3){
+      const n=vec(normal[j],normal[j+1],normal[j+2]).divideScalar(1.06).normalize()
+      close(n.length(),1,1e-3)
+    }
+  }
+  assert.ok(sockets.size>300,sockets.size)
+})

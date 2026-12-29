@@ -9,10 +9,10 @@ root=Path(__file__).resolve().parents[1];out=root/'exports'
 data=json.loads((out/'assembly.json').read_text()); manifest={x['mesh']:x for x in data['parts']}
 assert (out/'Workshop.usdc').stat().st_size>1000
 for group in data['tiles']:
-    for channel in ['BaseColor','Metallic','Roughness','Coat','Emissive','HexNormal']:
+    for channel in ['BaseColor','Metallic','Roughness','Coat','Emissive','HexNormal','AO']:
         for ext in ['png','webp']:
             with Image.open(root/'textures'/group/(channel+'.'+ext)) as image:
-                assert image.size==(2048,2048)
+                assert image.size==(4096,4096)
                 image.verify()
 
 def check_liner(objs):

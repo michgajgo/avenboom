@@ -7,10 +7,52 @@ const notice=document.querySelector<HTMLButtonElement>('#notice')!
 const quality=document.querySelector<HTMLSelectElement>('#quality')!
 const visor=document.querySelector<HTMLButtonElement>('#visor')!
 const tip=document.querySelector<HTMLElement>('#tip')!
-quality.onchange=()=>stage?.choose(quality.value as 'Auto'|'Balanced'|'Saver')
+quality.onchange=()=>stage?.choose(quality.value as 'Auto'|'Ultra'|'Balanced'|'Saver')
 visor.onclick=()=>{if(stage?.sealed)stage.visor=!stage.visor}
 
 let stage:Stage|undefined
+const fullscreen=document.querySelector<HTMLButtonElement>('#fullscreen')!
+const root=document.documentElement as HTMLElement & {webkitRequestFullscreen?:()=>Promise<void>|void}
+const doc=document as Document & {webkitFullscreenElement?:Element,webkitExitFullscreen?:()=>Promise<void>|void}
+const native=()=>!!(doc.fullscreenElement||doc.webkitFullscreenElement)
+let expanded=false,immersive=false,hideTimer=0
+function wake(){
+  clearTimeout(hideTimer)
+  document.body.classList.remove('quiet')
+  if(immersive)hideTimer=window.setTimeout(()=>document.body.classList.add('quiet'),2700)
+}
+function immersion(){
+  const active=native()||expanded||!!stage?.sealed
+  if(active===immersive)return
+  immersive=active
+  document.body.classList.toggle('immersive',active)
+  wake()
+}
+function layout(){
+  const active=native()||expanded
+  fullscreen.setAttribute('aria-pressed',String(active))
+  fullscreen.textContent=active?'전체화면 종료':'전체화면'
+  immersion()
+  stage?.invalidate()
+}
+fullscreen.onclick=async()=>{
+  try{
+    if(native())await (doc.exitFullscreen??doc.webkitExitFullscreen)?.call(doc)
+    else if(expanded)expanded=false
+    else if(root.requestFullscreen||root.webkitRequestFullscreen)
+      await (root.requestFullscreen??root.webkitRequestFullscreen)?.call(root)
+    else expanded=true // iPhone browser without the element fullscreen API
+  }catch{expanded=!native()}
+  layout()
+  wake()
+}
+for(const event of ['fullscreenchange','webkitfullscreenchange'])doc.addEventListener(event,layout)
+for(const event of ['resize','orientationchange'])window.addEventListener(event,layout)
+window.visualViewport?.addEventListener('resize',layout)
+video.addEventListener('resize',layout)
+doc.addEventListener('pointerdown',wake,true)
+doc.addEventListener('keydown',wake,true)
+doc.addEventListener('focusin',wake)
 let tracking:Tracking|undefined
 let stream:MediaStream|undefined
 let live=false,paused=false,failed=false
@@ -107,7 +149,7 @@ async function start(){
 void start()
 const ready=import('./stage').then(({Stage})=>Stage.create(canvas)).then(created=>{
   stage=created
-  created.choose(quality.value as 'Auto'|'Balanced'|'Saver')
+  created.choose(quality.value as 'Auto'|'Ultra'|'Balanced'|'Saver')
   let status='',level=''
   function render(t:number){
     if(!paused&&!document.hidden){
@@ -116,6 +158,7 @@ const ready=import('./stage').then(({Stage})=>Stage.create(canvas)).then(created
       const lost=!haveBody&&t-lastPresence>1100
       document.body.classList.toggle('suited',suited)
       document.body.classList.toggle('lost',lost)
+      immersion()
       const current=created.quality
       if(current!==level){
         level=current
@@ -124,7 +167,7 @@ const ready=import('./stage').then(({Stage})=>Stage.create(canvas)).then(created
       visor.hidden=!suited||!created.sealed||lost
       const label=created.visor?'바이저 닫기':'바이저 열기'
       if(visor.textContent!==label)visor.textContent=label
-      const next=!live||suited?'':!created.calibrated?'휴대폰을 고정하고 화면 밖에서 잠시 기다려 주세요':haveBody?'가슴 리액터를 두 번 누르세요':'배경을 담았어요. 화면 안으로 들어오세요'
+      const next=!live||suited?'':haveBody?'가슴 리액터를 두 번 누르세요':'카메라에 상체를 비춰 주세요'
       if(next!==status){status=next;tip.textContent=next}
       if(live||!notice.hidden)created.draw(t,live?video:null)
     }

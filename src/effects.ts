@@ -14,19 +14,22 @@ function nanites(){
     vertexShader:`uniform vec3 origin,tips[6];uniform float clock;varying float opacity,gold;
       void main(){
         float t=fract(clock*2.8+position.x);
-        float theta=position.y*6.283185+clock*3.0+t*2.3;
+        float strand=floor(position.y*32.)/32.;
+        float theta=strand*6.283185+clock*2.6+t*1.2;
         int k=int(position.z*6.);
-        float begin=k<2?.1:k<4?1.38:2.76;
+        float begin=k<2?.01:k<4?1.38:2.76;
         float end=k<2?1.8:k<4?3.:4.2;
         float run=clamp((clock-begin)/(end-begin),0.,1.);
         vec3 offset=vec3(cos(theta),sin(theta),.72)*(.06+.16*sin(t*3.14159));
-        vec3 point=mix(origin,tips[k],1.-pow(1.-t,2.))+offset;
-        opacity=sin(t*3.14159)*smoothstep(0.,.12,run)*(1.-smoothstep(.91,1.,run));
+        float start=smoothstep(.03,.32,clock);
+        vec3 ring=vec3(cos(theta),sin(theta),.5)*(.116+.03*t);
+        vec3 point=mix(origin+ring,mix(origin,tips[k],1.-pow(1.-t,2.))+offset,start);
+        opacity=sin(t*3.14159)*smoothstep(0.,.061,run)*(1.-smoothstep(.91,1.,run));
         gold=step(.77,position.y);
-        gl_PointSize=1.2+position.x*3.4;gl_Position=projectionMatrix*modelViewMatrix*vec4(point,1.);
+        gl_PointSize=1.05+position.x*2.5;gl_Position=projectionMatrix*modelViewMatrix*vec4(point,1.);
       }`,fragmentShader:`varying float opacity,gold;void main(){
         float halo=1.-smoothstep(.05,.5,length(gl_PointCoord-.5));
-        gl_FragColor=vec4(mix(vec3(.49,.977,1.),vec3(1.,.82,.4),gold),halo*opacity);
+        gl_FragColor=vec4(mix(vec3(.67,.857,1.),vec3(.98,.99,1.),gold),halo*opacity);
       }`})
   const points=new T.Points(geo,material)
   points.frustumCulled=false;points.visible=false
