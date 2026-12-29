@@ -1,4 +1,4 @@
-export const SEALED=8.15
+export const SEALED=4.2, RETRACT=2.4, VISOR=3.85
 type Source='screen'|'hand'
 
 // Two distinct presses on the core. Staying in contact or dragging across
@@ -17,8 +17,8 @@ export class Sequence {
     if(this.start<0)return -1
     const elapsed=Math.max(0,t-this.start)*.001
     if(this.reversing){
-      if(elapsed>=3.2){this.start=-1;this.reversing=false;return -1}
-      return SEALED*(1-elapsed/3.2)
+      if(elapsed>=RETRACT){this.start=-1;this.reversing=false;return -1}
+      return SEALED*(1-elapsed/RETRACT)
     }
     return Math.min(SEALED,elapsed)
   }

@@ -36,7 +36,9 @@ public static class AvenboomBuild {
         var pipeline=old?old:Asset(UniversalRenderPipelineAsset.Create(renderer),"URP.asset");
         pipeline.supportsHDR=true;pipeline.supportsCameraDepthTexture=true;pipeline.msaaSampleCount=1;
         GraphicsSettings.defaultRenderPipeline=pipeline;QualitySettings.renderPipeline=pipeline;
-        var plate=Asset(new Material(Shader.Find("Avenboom/CleanPlate")),"Plate.mat");
+        var plateShader=Shader.Find("Avenboom/CleanPlate");
+        if(!plateShader||ShaderUtil.ShaderHasError(plateShader))throw new InvalidDataException("CleanPlate");
+        var plate=Asset(new Material(plateShader),"Plate.mat");
         var pass=renderer.rendererFeatures.OfType<FullScreenPassRendererFeature>().FirstOrDefault();
         if(pass==null){pass=ScriptableObject.CreateInstance<FullScreenPassRendererFeature>();pass.name="Restore person";
             AssetDatabase.AddObjectToAsset(pass,renderer);renderer.rendererFeatures.Add(pass);}
@@ -49,7 +51,7 @@ public static class AvenboomBuild {
         cam.allowHDR=true;cam.GetUniversalAdditionalCameraData().renderPostProcessing=true;cam.gameObject.AddComponent<AudioListener>();core.lens=cam;
         var volume=Empty("Grade",null).gameObject.AddComponent<Volume>();volume.isGlobal=true;
         var profile=Asset(ScriptableObject.CreateInstance<VolumeProfile>(),"Grade.asset");volume.sharedProfile=profile;
-        var bloom=profile.Add<Bloom>(true);bloom.threshold.value=1.1f;bloom.intensity.value=.38f;
+        var bloom=profile.Add<Bloom>(true);bloom.threshold.value=1.22f;bloom.intensity.value=.47f;bloom.scatter.value=.54f;
         var tone=profile.Add<Tonemapping>(true);tone.mode.value=TonemappingMode.ACES;
         AssetDatabase.AddObjectToAsset(bloom,profile);AssetDatabase.AddObjectToAsset(tone,profile);EditorUtility.SetDirty(profile);
         RenderSettings.ambientMode=AmbientMode.Trilight;RenderSettings.ambientSkyColor=new Color(.68f,.73f,.88f);RenderSettings.ambientEquatorColor=Color.gray;RenderSettings.ambientGroundColor=new Color(.17f,.14f,.13f);
@@ -57,17 +59,11 @@ public static class AvenboomBuild {
             var light=Empty("Studio",null).gameObject.AddComponent<Light>();light.type=LightType.Directional;light.transform.rotation=Quaternion.Euler(a==58?-18:32,a,0);light.intensity=a<0?2.6f:1.6f;light.color=a<0?new Color(1,.91f,.79f):new Color(.68f,.83f,1);
         }
         core.probe=Empty("Workshop reflection",root).gameObject.AddComponent<ReflectionProbe>();core.probe.mode=ReflectionProbeMode.Realtime;core.probe.refreshMode=ReflectionProbeRefreshMode.ViaScripting;core.probe.resolution=128;core.probe.cullingMask=1<<9;core.probe.size=Vector3.one*7;core.probe.clearFlags=ReflectionProbeClearFlags.SolidColor;core.probe.backgroundColor=new Color(.45f,.5f,.6f);
-        var normalImporter=(TextureImporter)AssetImporter.GetAtPath(path+"BrushedNormal.png");normalImporter.textureType=TextureImporterType.NormalMap;normalImporter.SaveAndReimport();
+        var normalImporter=(TextureImporter)AssetImporter.GetAtPath(path+"HexNormal.png");normalImporter.textureType=TextureImporterType.NormalMap;normalImporter.SaveAndReimport();
+        var detail=AssetDatabase.LoadAssetAtPath<Texture2D>(path+"HexNormal.png");
         var mats=new Dictionary<string,Material>();
         foreach(var p in spec.materials){
-            ColorUtility.TryParseHtmlString(p.color,out var col);
-            var shader=p.coat==1?PaintGraph.Create(path+p.name+"Paint.shadergraph",col,p.metallic,1-p.roughness):Shader.Find("Universal Render Pipeline/Complex Lit");
-            var m=Asset(new Material(shader),p.name+".mat");m.name=p.name;
-            if(p.coat!=1){m.SetColor("_BaseColor",col);m.SetFloat("_Metallic",p.metallic);m.SetFloat("_Smoothness",1-p.roughness);
-                m.SetFloat("_ClearCoat",1);m.EnableKeyword("_CLEARCOAT");m.SetFloat("_ClearCoatMask",p.coat);m.SetFloat("_ClearCoatSmoothness",.89f);
-                m.SetTexture("_BumpMap",AssetDatabase.LoadAssetAtPath<Texture2D>(path+"BrushedNormal.png"));m.EnableKeyword("_NORMALMAP");
-                if(p.glow>0){m.EnableKeyword("_EMISSION");m.SetColor("_EmissionColor",col.linear*p.glow);}}
-            mats[p.name]=m;
+            mats[p.name]=Asset(PaintGraph.Create(p,detail),p.name+".mat");
         }
         core.emission=mats["Arc"];core.fx=Asset(new Material(Shader.Find("Universal Render Pipeline/Particles/Unlit")),"FX.mat");
         var imp=(ModelImporter)AssetImporter.GetAtPath(path+"Web.fbx");imp.bakeAxisConversion=true;imp.preserveHierarchy=true;imp.importAnimation=false;imp.materialImportMode=ModelImporterMaterialImportMode.ImportStandard;imp.SaveAndReimport();
@@ -84,7 +80,7 @@ public static class AvenboomBuild {
         root.gameObject.AddComponent<Animator>();var builder=root.gameObject.AddComponent<RigBuilder>();core.rig=Empty("IK",root).gameObject.AddComponent<Rig>();core.rig.weight=0;
         foreach(var s in new[]{"L","R"}){Constraint(core.rig.transform,root,joints,"Upper"+s,"Fore"+s,"Palm"+s);Constraint(core.rig.transform,root,joints,"Thigh"+s,"Shin"+s,"Boot"+s);}
         builder.layers.Add(new RigLayer(core.rig));
-        var timeline=Asset(ScriptableObject.CreateInstance<TimelineAsset>(),"SuitUp.playable");timeline.durationMode=TimelineAsset.DurationMode.FixedLength;timeline.fixedDuration=14;
+        var timeline=Asset(ScriptableObject.CreateInstance<TimelineAsset>(),"SuitUp.playable");timeline.durationMode=TimelineAsset.DurationMode.FixedLength;timeline.fixedDuration=spec.duration;
         var track=timeline.CreateTrack<ClampTrack>(null,"Gantry / clamps / ignition");
         foreach(var cue in spec.cues){var clip=track.CreateClip<ClampClip>();clip.start=cue.time;clip.duration=.08;clip.displayName=cue.id;((ClampClip)clip.asset).cue=cue.id;}
         core.director=root.gameObject.AddComponent<PlayableDirector>();core.director.playOnAwake=false;core.director.playableAsset=timeline;core.director.extrapolationMode=DirectorWrapMode.Hold;core.director.SetGenericBinding(track,core);

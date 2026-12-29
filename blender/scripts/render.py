@@ -3,7 +3,8 @@ from pathlib import Path
 from mathutils import Vector
 root=Path(__file__).resolve().parents[1]
 bpy.ops.wm.open_mainfile(filepath=str(root/'source/Avenboom.blend'))
-scene=bpy.context.scene;scene.render.engine='CYCLES';scene.cycles.samples=5;scene.cycles.max_bounces=3
+scene=bpy.context.scene;scene.render.engine='CYCLES';scene.cycles.samples=12;scene.cycles.max_bounces=5
+scene.cycles.use_adaptive_sampling=True;scene.cycles.adaptive_threshold=.055
 scene.cycles.use_denoising=True; scene.render.resolution_percentage=100
 scene.render.resolution_x=900;scene.render.resolution_y=1120
 scene.view_settings.view_transform='AgX';scene.view_settings.look='AgX - Medium High Contrast'

@@ -1,5 +1,6 @@
 import * as T from 'three'
 import type { Dot, Finding } from './vision'
+import type {Fit} from './wearer'
 import { classify, pairHands, type Mode } from './gesture.ts'
 import { clamp, sides, smooth, vec, type Side } from './suit.ts'
 
@@ -29,6 +30,7 @@ const sizes=[.066,.083,.094,.086,.068]
 type Joint={parent?:string,anchor:Vector,local:T.Quaternion,pos:Vector,q:T.Quaternion,scale:Vector,confidence:number}
 
 export class Frame {
+  fit?:Fit
   pressing=false
   pressDepth?:number
   center=vec()
@@ -49,6 +51,22 @@ export class Frame {
   }
   private link(name:string,parent:string|undefined,anchor=vec(),local=rotation(),confidence=1){
     const joint={parent,anchor,local,pos:vec(),q:rotation(),scale:vec(1,1,1),confidence}
+    const fit=this.fit
+    if(fit){
+      const {pad,width,spine,upper,fore,thigh,shin,head}=fit
+      if(/^(Upper|Shoulder|Thigh)/.test(name))anchor.x*=width
+      if(/^(Spine|Pelvis|Reactor)/.test(name))anchor.y*=spine
+      if(name==='Reactor')anchor.z*=pad
+      if(name.startsWith('Fore'))anchor.y*=upper
+      if(name.startsWith('Palm'))anchor.y*=fore
+      if(name.startsWith('Shin'))anchor.y*=thigh
+      if(name.startsWith('Boot'))anchor.y*=shin
+      const torso=/^(Chest|Spine|Pelvis)$/.test(name)
+      const y=torso?spine:name.startsWith('Upper')?upper:name.startsWith('Fore')?fore:
+        name.startsWith('Thigh')?thigh:name.startsWith('Shin')?shin:1
+      joint.scale.set((torso?width:1)*pad,y,pad)
+      if(name==='Cowl'||name==='Visor')joint.scale.setScalar(head*pad)
+    }
     this.resolve(joint)
     return this.bones[name]=joint
   }
@@ -145,7 +163,7 @@ export class Frame {
     frame.mode=this.mode
     frame.pressing=this.pressing
     for(const [name,b] of Object.entries(this.bones)){
-      frame.link(name,b.parent,b.anchor,b.local.clone(),b.confidence).scale.copy(b.scale)
+      frame.link(name,b.parent,b.anchor.clone(),b.local.clone(),b.confidence).scale.copy(b.scale)
     }
     return frame
   }
@@ -168,6 +186,8 @@ export class Frame {
     this.unit*=1+(ratio-1)*(1-Math.exp(-dt*(.006+Math.min(.015,Math.abs(1-ratio)*.09))))
     for(const key in this.bones){
       const a=this.bones[key],b=next.bones[key]
+      a.anchor.lerp(b.anchor,gain)
+      a.scale.lerp(b.scale,gain)
       const uncertain=b.confidence<.25
       this.uncertain[key]=uncertain?(this.uncertain[key]??0)+dt:0
       if(!uncertain||this.uncertain[key]>245){
@@ -190,6 +210,7 @@ export function solve(data:Finding,aspect:number):Frame|null{
   const project=(p:Dot)=>vec((.5-p.x)*aspect,.5-p.y,-p.z*aspect)
   const pose=data.pose, world=data.world
   const f=new Frame()
+  f.fit=data.fit
   const hasFace=data.face.length>454
   const hasPose=pose.length>=33 && Math.max(pose[11].visibility??1,pose[12].visibility??1)>.28
   if(!hasPose&&!hasFace)return null
@@ -274,7 +295,7 @@ export function solve(data:Finding,aspect:number):Frame|null{
   })))
   for(const [i,side] of sides.entries()){
     const s=2*i-1
-    const shoulder=vec(s*266/492,0,0).applyQuaternion(q)
+    const shoulder=vec(s*266/492*(data.fit?.width??1),0,0).applyQuaternion(q)
     const elbow=hasPose?joints[13+i]:shoulder.clone().add(vec(.13*s,-.72))
     const wrist=hasPose?joints[15+i]:elbow.clone().add(vec(0,-.65))
     const pick=matchHand[i]
@@ -303,11 +324,12 @@ export function solve(data:Finding,aspect:number):Frame|null{
       // Two-link IK. Keep the observed elbow as the pole and move the
       // wrist only if the target is outside the reachable annulus.
       const axis=delta(shoulder,wrist)
-      const length=clamp(axis.length(),.37,UPPER+FORE-.001)
+      const upper=UPPER*(data.fit?.upper??1),fore=FORE*(data.fit?.fore??1)
+      const length=clamp(axis.length(),.37,upper+fore-.001)
       if(axis.lengthSq()>.001){
         axis.normalize()
-        const along=(UPPER*UPPER-FORE*FORE+length*length)/(2*length)
-        const radius=Math.sqrt(Math.max(0,UPPER*UPPER-along*along))
+        const along=(upper*upper-fore*fore+length*length)/(2*length)
+        const radius=Math.sqrt(Math.max(0,upper*upper-along*along))
         const pole=delta(shoulder,elbow).projectOnPlane(axis)
         const rest=vec(.22*s,-.84,-.34).applyQuaternion(q).projectOnPlane(axis)
         if(pole.length()<.19)pole.lerp(rest,1-smooth(pole.length(),.02,.19))
@@ -332,6 +354,17 @@ export function solve(data:Finding,aspect:number):Frame|null{
       const sole=joints[31+i]
       ankle.x+=clamp(sole.x-ankle.x,-.158,.158)*.44
       ankle.y=Math.min(ankle.y,Math.max(ankle.y-.16,sole.y+.164))
+    }
+    if(data.fit&&confidence(27+i)>.35){
+      const axis=delta(thigh,ankle),a=THIGH*data.fit.thigh,b=SHIN*data.fit.shin
+      const length=clamp(axis.length(),Math.abs(a-b)+.03,a+b-.001)
+      axis.normalize()
+      const pole=delta(thigh,knee).projectOnPlane(axis)
+      const rest=vec(.12*s,0,1).applyQuaternion(waist).projectOnPlane(axis)
+      pole.lerp(rest,1-smooth(pole.length(),.03,.18))
+      const along=(a*a-b*b+length*length)/(2*length)
+      knee.copy(thigh).addScaledVector(axis,along).addScaledVector(pole.normalize(),Math.sqrt(Math.max(0,a*a-along*along)))
+      ankle.copy(thigh).addScaledVector(axis,length)
     }
     f.leg(side,thigh,knee,ankle,foot,confidence(25+i),confidence(27+i))
   }

@@ -44,11 +44,13 @@ async function geometry(file:string){
   return shapes
 }
 // Batch rigid pieces by texture. Each vertex has exactly one panel index.
-// Two vec4s per panel keep the palette below WebGL2's uniform budget.
+// A separate radial scale keeps padding independent of the calibrated bone length.
 function batch(root:T.Group,parts:Parts,material:T.ShaderMaterial){
   const panels=Object.values(parts).filter(p=>p.material===material)
   const transform=new Float32Array(panels.length*4)
   const orientation=new Float32Array(panels.length*4)
+  const radial=new Float32Array(panels.length*2)
+  material.uniforms.radial={value:radial}
   material.defines.PANEL_COUNT=panels.length
   material.uniforms.transform={value:transform}
   material.uniforms.orientation={value:orientation}
@@ -67,6 +69,7 @@ function batch(root:T.Group,parts:Parts,material:T.ShaderMaterial){
       const p=panels[i]
       p.position.toArray(transform,i*4)
       transform[i*4+3]=p.scale.y
+      radial[2*i]=p.scale.x;radial[2*i+1]=p.scale.z
       p.quaternion.toArray(orientation,i*4)
     }
   }

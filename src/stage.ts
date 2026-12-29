@@ -5,7 +5,8 @@ import type {Finding} from './vision'
 import {Effects} from './effects'
 import {loadSuit,smooth,vec,type Suit} from './suit'
 
-import {Sequence,SEALED} from './sequence'
+import {Sequence,SEALED,VISOR} from './sequence'
+import {automatic,Guard,presets,type Quality} from './quality'
 import {Liner} from './liner'
 import {Sound} from './sound'
 
@@ -31,14 +32,23 @@ export class Stage {
   private composite=new Composite(this.scene)
   private lastProbe=-Infinity
   private lastDraw=0
-  private quality=1
-  private cost=0
-  private samples=0
+  private guard:Guard
+  private auto:Quality
+  private previous=-1
+  private pulse=-Infinity
+  private lid=0
+  private reduce=matchMedia('(prefers-reduced-motion: reduce)').matches
+  visor=false
+  get sealed(){return this.sequence.at(performance.now())===SEALED}
+  get calibrated(){return this.composite.calibrated}
+  get quality(){return this.guard.current}
+  choose(q:'Auto'|Quality){this.guard.reset(q==='Auto'?this.auto:q)}
   private fence:WebGLSync|null=null
   private constructor(private renderer:T.WebGLRenderer,private suit:Suit,private software:boolean,low:boolean){
     const gl=renderer.getContext()
+    this.auto=automatic(/Android/i.test(navigator.userAgent),(navigator as Navigator & {deviceMemory?:number}).deviceMemory??6,gl.getParameter(gl.MAX_TEXTURE_SIZE),software)
+    this.guard=new Guard(this.auto)
     if(software){
-      this.quality=.74
       for(const material of suit.materials)material.defines.FAST=1
     }
     this.permitHD=!low&&gl.getParameter(gl.MAX_TEXTURE_SIZE)>=4096
@@ -51,7 +61,7 @@ export class Stage {
   }
   static async create(canvas:HTMLCanvasElement){
     const memory=(navigator as Navigator & {deviceMemory?:number}).deviceMemory??6
-    const renderer=new T.WebGLRenderer({canvas,antialias:memory>=4&&navigator.hardwareConcurrency>4,
+    const renderer=new T.WebGLRenderer({canvas,antialias:memory>=8||memory>=4&&navigator.hardwareConcurrency>4,
       alpha:true,powerPreference:'high-performance'})
     const gl=renderer.getContext()
     const ext=gl.getExtension('WEBGL_debug_renderer_info')
@@ -68,7 +78,7 @@ export class Stage {
     if(hub&&(Math.hypot(hub.x-x,hub.y-y)<=hub.z||repeat)){
       this.tapAnchor=vec(x,y,time)
       this.pressed=true
-      this.sequence.tap(time)
+      if(this.calibrated)this.sequence.tap(time)
       return
     }
     this.pointer=new T.Vector2(x/innerWidth,y/innerHeight)
@@ -77,8 +87,10 @@ export class Stage {
     this.pointer?.set(x/innerWidth,y/innerHeight)
   }
   get worn(){return this.sequence.at(performance.now())>=0}
+  keyTap(){this.sound.unlock();if(this.beacon&&this.calibrated)this.sequence.tap(performance.now())}
   get locked(){return this.worn?this.subject:0}
   endWear(){
+    this.visor=false;this.lid=0;this.previous=-1;this.pulse=-Infinity
     this.sequence=new Sequence()
     this.tapAnchor=undefined
     this.sound.at(-1)
@@ -99,13 +111,16 @@ export class Stage {
     this.renderer.clear()
   }
   receive(f:Frame|null,t:number,now=performance.now(),data?:Finding,aspect=1){
+    if(data?.empty&&data.snapshot&&!this.worn){
+      this.composite.capture(data.snapshot,aspect);this.missing=true;return
+    }
     if(!f||data&&this.locked&&this.subject!==data.id){
       if(data?.snapshot&&'close' in data.snapshot)data.snapshot.close()
       this.missing=true
       return
     }
     if(data?.layer&&data.snapshot){
-      this.composite.accept(data.snapshot,data.layer,aspect)
+      this.composite.accept(data.snapshot,data.layer,aspect,data.face,data.pose)
       if(now-this.lastProbe>470){
         this.suit.paint.probe(data.layer)
         this.lastProbe=now
@@ -117,18 +132,19 @@ export class Stage {
       this.sequence=new Sequence()
       this.effects.reset()
     }
-    if(this.permitHD&&!this.enhanced){
+    if(this.permitHD&&!this.enhanced&&this.quality!=='Saver'){
       this.enhanced=true
       setTimeout(()=>this.suit.enhance(),200)
     }
     this.target=f
-    this.sequence.contact(f.pressing,t,f.pressDepth)
+    if(this.calibrated)this.sequence.contact(f.pressing,t,f.pressDepth)
     this.missing=false
     this.seen=now
   }
   private resize(){
     const w=innerWidth,h=innerHeight
-    const dpr=Math.min(devicePixelRatio,2,Math.sqrt((this.software?525000:1420000)/(w*h)))*this.quality
+    const tier=presets[this.quality]
+    const dpr=Math.min(devicePixelRatio,tier.dpr,Math.sqrt((this.software?400000:tier.pixels)/(w*h)))
     if(this.size.x===w&&this.size.y===h&&this.size.z===dpr)return
     this.size.set(w,h,dpr)
     this.renderer.setSize(Math.round(w*dpr),Math.round(h*dpr),false)
@@ -157,25 +173,15 @@ export class Stage {
       gl.deleteSync(this.fence)
       this.fence=null
     }
-    if(this.lastDraw&&t-this.lastDraw<3000){
-      this.cost+=t-this.lastDraw
-      this.samples++
-    }
-    if(this.samples>=14||this.cost>850){
-      const delay=this.cost/this.samples
-      if(delay>35)this.quality=Math.max(.63,this.quality-.12)
-      if(delay<20)this.quality=Math.min(1,this.quality+.045)
-      if(this.software||delay>38&&this.quality<.81)this.suit.paint.uniforms.economy.value=1
-      else if(this.permitHD&&this.quality>.94&&delay<22)this.suit.paint.uniforms.economy.value=0
-      this.samples=this.cost=0
-    }
+    if(video&&this.frame&&this.lastDraw)this.guard.sample(dt)
+    this.suit.paint.uniforms.economy.value=Number(this.quality==='Saver'||this.software)
     this.lastDraw=t
     this.resize()
     if(video&&this.target&&this.frame)this.frame.follow(this.target,dt)
     const f=video?this.frame:studio(t/1000,.21+.125*Math.sin(t*.00045))
-    // Bridge a short dropout, then reveal the live room without moving
-    // the suit to a different person.
-    if(!f||video&&(!video.videoWidth||t-this.seen>(this.missing?740:4200))){
+    const age=video?this.sequence.at(t):SEALED
+    // During a dropout hold the last suit over the plate until deliberate exit.
+    if(!f||video&&(!video.videoWidth||age<0&&t-this.seen>(this.missing?740:4200))){
       this.beacon=undefined
       this.renderer.clear()
       this.effects.reset()
@@ -183,8 +189,21 @@ export class Stage {
       return
     }
     const {width,height}=this.fit(f,video)
-    const age=video?this.sequence.at(t):SEALED
-    this.composite.show(video?age:-1)
+    if(age<SEALED)this.visor=false
+    const wasOpen=this.lid
+    this.lid=age<SEALED?1-smooth(age,VISOR,SEALED):Math.min(1,Math.max(0,this.lid+(this.visor?1:-1)*dt/350))
+    if(video&&age===SEALED&&(this.previous<SEALED||wasOpen>0&&this.lid===0)){
+      this.pulse=t;this.sound.lock()
+    }
+    this.previous=age
+    const flash=1-smooth(t-this.pulse,0,180)
+    if(!this.reduce&&flash>0){
+      this.camera.left+=.009*flash*Math.sin(t*.17);this.camera.right+=.009*flash*Math.sin(t*.17)
+      this.camera.top+=.006*flash*Math.sin(t*.24);this.camera.bottom+=.006*flash*Math.sin(t*.24)
+      this.camera.updateProjectionMatrix()
+    }
+    const facing=vec(0,0,1).applyQuaternion(f.bones.Cowl.q).z
+    this.composite.show(video?age:-1,this.missing||facing<.18?0:this.lid*smooth(age,2.75,3.13))
     for(const [name,bone] of Object.entries(f.bones)){
       const p=this.suit.parts[name]
       p.visible=age>=0
@@ -192,17 +211,17 @@ export class Stage {
       p.quaternion.copy(bone.q)
       p.scale.copy(bone.scale)
     }
-    if(age>=0&&age<7.96){
+    if(age>=0&&(age<SEALED||this.lid>0)){
       // The faceplate settles onto its brow hinge, independently of head
       // yaw. Both pieces still use the same neck and helmet transforms.
       const visor=this.suit.parts.Visor
       const hinge=vec(0,.206,.149)
       const pivot=hinge.clone().applyQuaternion(visor.quaternion).add(visor.position)
-      visor.rotateX(-.82*(1-smooth(age,6.84,7.88)))
+      visor.rotateX(-1.29*this.lid)
       visor.position.copy(pivot).sub(hinge.applyQuaternion(visor.quaternion))
       for(const side of ['L','R']){
         const shell=this.suit.parts['Shoulder'+side]
-        const lift=1-smooth(age,1.96,2.62)
+        const lift=1-smooth(age,.5,.79)
         const sign=side==='L'?-1:1
         shell.position.add(vec(-sign*.064,.049,-.015).applyQuaternion(shell.quaternion).multiplyScalar(lift))
         shell.rotateZ(sign*.21*lift)
@@ -228,9 +247,10 @@ export class Stage {
     this.suit.sync(age>=0)
     const paint=this.suit.paint
     paint.uniforms.deployment.value=age
+    paint.uniforms.eyePower.value=(1-this.lid)*smooth(age,4.05,SEALED)
     paint.uniforms.power.value=(age<0?.83+.08*Math.sin(t*.004):.73+.27*smooth(age,.18,.54))+.72*this.sequence.flash(t)
     const touch=this.pointer&&!this.pressed?vec(this.camera.left+width*this.pointer.x,this.camera.top-height*this.pointer.y):null
-    this.effects.render(f,t,age,touch,Math.hypot(height,width)*1.38)
+    this.effects.render(f,t,age,touch,Math.hypot(height,width)*1.38,this.reduce?0:presets[this.quality].particles,this.lid,flash)
     this.renderer.render(this.scene,this.camera)
     if(video instanceof HTMLVideoElement&&this.suit.paint.uniforms.economy.value){
       this.fence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0)

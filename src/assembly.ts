@@ -1,25 +1,27 @@
-// Seconds along one continuous front, measured in each Blender bone's
-// rest space. Values match at the two ends of each joint. Negative is
-// reserved for the permanent core and independent weapon attachments.
+// Shared arrival clock for the rigid mesh, the real silhouette and GPU spray.
+export const wave={core:.05,chest:.35,shoulder:.59,elbow:1.02,wrist:1.43,hand:1.75,
+  hip:1.45,knee:2.04,ankle:2.65,toe:2.95,neck:2.8,cowl:3.22,brow:3.85,seal:4.2}
+export function transit(a:number,b:number,t:number){
+  t=Math.min(1,Math.max(0,t))
+  return a+(b-a)*t*(.64+.36*t*(3-2*t))
+}
 export function arrival(name:string,x:number,y:number,z:number){
-  const lateral=Math.abs(x)
-  if(name==='Chest'){
-    return .12+2.91*Math.hypot(x,y+.185,(z-.457)*.55)
-  }
-  if(name==='Spine')return 1.53-2.23*y+lateral*.94+.25*(.32-z)
-  if(name==='Pelvis')return 2.76-y*1.68+lateral*.68
-  if(name.startsWith('Shoulder'))return 1.94+.78*Math.hypot(x,y,z)+x*(name.endsWith('R')?1:-1)-y*.37
-  if(name.startsWith('Upper'))return 1.98-y*1.82+.28*lateral
-  if(name.startsWith('Elbow'))return 3.34-1.5*y
-  if(name.startsWith('Fore'))return 3.34-1.92*y
-  if(name.startsWith('Palm'))return 4.62-1.78*y
-  if(name.startsWith('Finger'))return 5.04-y*2+.17*(Number(name.slice(7))%3)
-  if(name.startsWith('Thigh'))return 2.98-y*1.51+lateral*.43
-  if(name.startsWith('Knee'))return 4.62-y*1.56
-  if(name.startsWith('Shin'))return 4.65-y*1.56
-  if(name.startsWith('Boot'))return 6.29-y*1.47+z*.64
-  if(name==='Neck')return 5.32+y*1.8
-  if(name==='Cowl')return 6.19+y*1.83+.23*z
-  if(name==='Visor')return 7.68-3.05*lateral-1.88*Math.abs(y+.017)
+  const w=wave,d=Math.abs(x)
+  if(name==='Chest')return transit(w.core,w.shoulder,Math.hypot(x,y+.185,(z-.457)*.45)/.67)
+  if(name==='Spine')return transit(.58,1.24,.43-y+.12*d)
+  if(name==='Pelvis')return transit(1.17,w.hip,.62-y+.2*d)
+  if(name.startsWith('Shoulder'))return w.shoulder+.24*Math.hypot(x,y,z)-y*.17
+  if(name.startsWith('Upper'))return transit(w.shoulder,w.elbow,-y/.66)
+  if(name.startsWith('Elbow'))return w.elbow-y*.4
+  if(name.startsWith('Fore'))return transit(w.elbow,w.wrist,-y/.64)
+  if(name.startsWith('Palm'))return transit(w.wrist,1.59,-y/.22)
+  if(name.startsWith('Finger'))return transit(1.59,w.hand,(Number(name.slice(7))%3-y/.084)/3)
+  if(name.startsWith('Thigh'))return transit(w.hip,w.knee,-y/1.16)
+  if(name.startsWith('Knee'))return w.knee-y*.5
+  if(name.startsWith('Shin'))return transit(w.knee,w.ankle,-y/1.1)
+  if(name.startsWith('Boot'))return transit(w.ankle,w.toe,-2*y+1.6*z)
+  if(name==='Neck')return transit(w.neck,w.cowl,y/.39)
+  if(name==='Cowl')return transit(w.cowl,w.brow,.44+1.5*y+.41*z)
+  if(name==='Visor')return transit(w.brow,4.14,.52-1.8*y-.6*d)
   return -2
 }

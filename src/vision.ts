@@ -1,5 +1,5 @@
 import {FilesetResolver,PoseLandmarker,HandLandmarker,FaceLandmarker} from '@mediapipe/tasks-vision'
-import {Wearer,belongs} from './wearer.ts'
+import {Wearer,belongs,type Fit} from './wearer.ts'
 import {MatteBuilder,type Layer} from './matte.ts'
 
 export type Dot={x:number,y:number,z:number,visibility?:number}
@@ -12,21 +12,24 @@ export interface Finding {
   anatomical:('L'|'R'|null)[]
   snapshot?:ImageBitmap|HTMLCanvasElement
   layer?:Layer
+  empty?:boolean
+  fit?:Fit
   id:number
   t:number
 }
 
-export async function makeDetector(base:string,worker:boolean){
+export async function makeDetector(base:string,worker:boolean,full=false){
   const wasm=await FilesetResolver.forVisionTasks(base+'wasm',worker)
   const files=(id:string)=>worker?{...wasm,wasmLoaderPath:wasm.wasmLoaderPath+'#'+id}:wasm
   const opts=(name:string)=>({
     baseOptions:{modelAssetPath:base+'models/'+name+'.task',delegate:'CPU' as const},
     runningMode:'VIDEO' as const,minTrackingConfidence:.48
   })
-  const pose=await PoseLandmarker.createFromOptions(wasm,{
-    ...opts('pose_landmarker_lite'),numPoses:3,outputSegmentationMasks:true,
+  const loadPose=(name:string)=>PoseLandmarker.createFromOptions(wasm,{
+    ...opts('pose_landmarker_'+name),numPoses:3,outputSegmentationMasks:true,
     minPoseDetectionConfidence:.41,minPosePresenceConfidence:.42
   })
+  const pose=await (full?loadPose('full').catch(()=>loadPose('lite')):loadPose('lite'))
   let face:FaceLandmarker|undefined
   let hands:HandLandmarker|undefined
   const extras=(async()=>{
@@ -51,6 +54,7 @@ export async function makeDetector(base:string,worker:boolean){
   let head:ReturnType<FaceLandmarker['detectForVideo']>|undefined
   let fingers:ReturnType<HandLandmarker['detectForVideo']>|undefined
   let costly=false,tick=0,lastCost=0
+  let vacant=-1,stored=false
   function detect(image:HTMLVideoElement|ImageBitmap|HTMLCanvasElement,t:number,locked=0):Finding {
     const start=performance.now()
     const width='videoWidth' in image?image.videoWidth:image.width
@@ -69,7 +73,19 @@ export async function makeDetector(base:string,worker:boolean){
     try{
       const poses=body.landmarks,aspect=w/h
       const {index,id}=owner.select(poses,aspect,t,locked,frame)
-      if(index<0)return {pose:[],world:[],face:[],rotation:[],hands:[],anatomical:[],id,t}
+      if(index<0){
+        if(!locked&&poses.length===0){
+          if(vacant<0)vacant=t
+          if(t-vacant>1200&&!stored){
+            stored=true
+            builder.make(frame,[],[],-1)
+            return {pose:[],world:[],face:[],rotation:[],hands:[],anatomical:[],id,t,empty:true,
+              snapshot:worker?image as ImageBitmap:input}
+          }
+        }else vacant=-1
+        return {pose:[],world:[],face:[],rotation:[],hands:[],anatomical:[],id,t}
+      }
+      vacant=-1;stored=false
       if(lastId!==id){head=fingers=undefined;lastId=id}
       tick++
       if(face&&(!costly||tick%2===0||!head)){

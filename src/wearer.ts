@@ -6,6 +6,35 @@ const distance=(x:number,y:number,c:Candidate)=>Math.hypot(c.x-x,c.y-y)
 const mix=(a:number,b:number,k:number)=>a+(b-a)*k
 const mean=(a:Dot,b:Dot)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2,z:(a.z+b.z)/2})
 
+export type Fit={width:number,spine:number,upper:number,fore:number,thigh:number,shin:number,head:number,pad:number}
+export class AutoFit {
+  private rows:number[][]=[]
+  private locked?:Fit
+  update(p:Dot[],world:Dot[],face:Dot[],aspect:number){
+    if(this.locked)return this.locked
+    if(world.length<33||[11,12,23,24].some(i=>(p[i].visibility??1)<.55))return
+    const length=(a:Dot,b:Dot)=>Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z)
+    const across=length(world[11],world[12])
+    const spine=length(mean(world[11],world[12]),mean(world[23],world[24]))
+    // Dimensionless proportions, independent of camera distance or a side turn.
+    const unit=.5*(across+spine/1.39)
+    if(!(unit>.14&&unit<.75))return
+    const limb=(a:number,b:number,rest:number)=>{
+      const sides=[0,1].filter(k=>Math.min(p[a+k].visibility??1,p[b+k].visibility??1)>.52)
+      return sides.length?sides.reduce((n,k)=>n+length(world[a+k],world[b+k]),0)/sides.length/unit/rest:NaN
+    }
+    const faceWidth=face.length>454?length(face[234],face[454])*aspect:0
+    const head=faceWidth?faceWidth/describe(p,0,aspect).span/.399:length(world[7],world[8])/unit/.4
+    this.rows.push([across/unit,spine/unit/1.39,limb(11,13,.66),limb(13,15,.64),limb(23,25,1.16),limb(25,27,1.1),head])
+    if(this.rows.length<24)return
+    const [width,torso,upper,fore,thigh,shin,skull]=this.rows[0].map((_,i)=>{
+      const xs=this.rows.map(r=>r[i]).filter(Number.isFinite).sort((a,b)=>a-b)
+      return xs.length<8?1:Math.max(.86,Math.min(1.17,xs[xs.length>>1]))
+    })
+    return this.locked={width,spine:torso,upper,fore,thigh,shin,head:skull,pad:1.06}
+  }
+}
+
 // Compare geometry in video-height units, independent of selfie mirroring.
 // A coarse median shirt colour helps disambiguate crossings. No face ID,
 // images or appearance signatures persist across camera sessions.
