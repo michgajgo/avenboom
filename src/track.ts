@@ -29,12 +29,7 @@ export class Tracking {
         try{this.found(data.result)}finally{data.result.snapshot?.close()}
       }
       this.worker.onerror=e=>{e.preventDefault();void this.fallback(e.message)}
-      // Software GL cannot keep up with the GPU segmentation network.
-      const probe=document.createElement('canvas').getContext('webgl2')
-      const ext=probe?.getExtension('WEBGL_debug_renderer_info')
-      const software=ext&&/swiftshader|llvmpipe|software/i.test(probe!.getParameter(ext.UNMASKED_RENDERER_WEBGL))
-      probe?.getExtension('WEBGL_lose_context')?.loseContext()
-      this.worker.postMessage({base:this.base,useMask:!!probe&&!software})
+      this.worker.postMessage({base:this.base})
       this.startup=window.setTimeout(()=>void this.fallback('Initialization timed out'),35000)
     } catch(e){void this.fallback(e)}
   }
@@ -48,7 +43,7 @@ export class Tracking {
     this.busy=false
     try{
       const {makeDetector}=await import('./vision')
-      this.local=await makeDetector(this.base,false,false)
+      this.local=await makeDetector(this.base,false)
       if(this.stopped){this.local.close();return}
       this.ready=true
     } catch(e){console.error(e);this.failed()}
