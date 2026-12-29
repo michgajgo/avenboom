@@ -140,6 +140,11 @@ export class Stage {
       p.quaternion.copy(bone.q)
       p.scale.copy(bone.scale)
       p.visible=true
+      if(name==='Visor'||name==='Cowl')p.scale.multiplyScalar(1.115)
+      if(/^(Upper|Fore|Thigh|Shin|Shoulder|Elbow|Knee)/.test(name)){
+        p.scale.x*=1.09
+        p.scale.z*=1.09
+      }
       assemble(p,age,f)
     }
     this.suit.syncHands()

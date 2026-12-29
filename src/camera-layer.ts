@@ -13,21 +13,20 @@ const shader=/*glsl*/`
     if(coverage>0.||head>0.){
       vec3 m=texture2D(field,uv).rgb;
       float zone=mix(head,coverage,smoothstep(neck-.032,neck+.044,1.-uvp.y));
-      float weight=smoothstep(.001,.04,m.b)*zone;
+      float weight=smoothstep(.16,.60,m.b)*zone;
       if(weight>0.){
-        vec2 offset=(m.rg*255.-128.)/grid;
-        vec2 outside=uv+offset+normalize(offset+vec2(.00001))*2.45/grid;
-
-        vec3 ambient=texture2D(image,outside).rgb*.4;
-        vec2 blur=vec2(.87,1.03)/grid;
-        ambient+=texture2D(image,outside+blur).rgb*.15;
-        ambient+=texture2D(image,outside-blur).rgb*.15;
-        ambient+=texture2D(image,outside+vec2(-blur.x,blur.y)).rgb*.15;
-        ambient+=texture2D(image,outside+vec2(blur.x,-blur.y)).rgb*.15;
-        // A displacement may land back on the subject near a corner or
-        // when the entire frame is foreground. Never restore those pixels.
-        if(texture2D(field,outside).b>.001)ambient=vec3(.095,.096,.108);
-        camera=mix(camera,ambient,weight);
+        // Opaque flexible graphite under-armor. Sample the camera only at
+        // its original coordinates, even along moving silhouette edges.
+        vec2 outward=(m.rg*255.-128.)*vec2(-1.,1.);
+        float depth=length(outward);
+        float light=dot(outward/max(1.,depth),vec2(-.55,.83));
+        float rim=exp(-.39*depth);
+        float weave=sin((gl_FragCoord.x+gl_FragCoord.y)*1.5)
+                   *sin((gl_FragCoord.x-gl_FragCoord.y)*1.5);
+        vec3 carbon=vec3(.063,.068,.083)+.012*weave;
+        carbon+=vec3(.27,.29,.33)*rim*(.48+.46*light);
+        carbon+=vec3(.08,.009,.016)*smoothstep(2.,8.,depth);
+        camera=mix(camera,carbon,weight);
       }
     }
     gl_FragColor=vec4(camera,1.);
