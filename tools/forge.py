@@ -4,6 +4,7 @@ part retains its tracking pivot in both the Blender file and the exported GLB.
 """
 import bpy, bmesh, math, os, sys
 HD = "--high" in sys.argv
+MASTER = '--avenboom-master' in sys.argv
 from math import cos, sin, sqrt, pi, radians, copysign
 from mathutils import Vector
 from collections import defaultdict
@@ -197,6 +198,7 @@ for s in [-1,1]:
         guard([(-.102-i*.025,.25-.013*i,.232-.009*i,69,106,.02,-.018),
                (-.116-i*.025,.244-.013*i,.23-.009*i,67,106,.02,-.018)],'Steel',s,th=.006,bv=.001)
 # Nape and chin
+if MASTER: start('Jaw',head)
 loft([(-.218,.151,.155,.032),(-.247,.160,.195,.046),(-.27,.136,.199,.055),
       (-.304,.097,.174,.063),(-.32,.083,.155,.061)],'Crimson',.006,p=.65)
 cross('Candy',[(-.252,-.107,.107,.218,.218,0,.04),(-.278,-.105,.105,.232,.232,0,.034),
@@ -612,7 +614,7 @@ bpy.context.scene.unit_settings.scale_length=.405
 bpy.context.scene.world=bpy.data.worlds.new('Studio')
 bpy.context.scene.world.color=(.22,.22,.22)
 root=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if HD: bpy.ops.wm.save_as_mainfile(filepath=os.path.join(root,'Avenboom.blend'),compress=True)
+if HD and not MASTER: bpy.ops.wm.save_as_mainfile(filepath=os.path.join(root,'Avenboom.blend'),compress=True)
 # Keep the editable source at full resolution. Simplify subpixel bevels
 # before baking the web model, especially those on the repeated phalanges.
 for name,obs in groups.items():
@@ -622,7 +624,7 @@ for name,obs in groups.items():
     dec=obj.modifiers.new('Web detail','DECIMATE')
     dec.ratio=.31 if name=='Digit' else .51
     obj.modifiers.move(1,0)
-bpy.ops.export_scene.gltf(filepath=os.path.join(root,'public','mark-iv-hd.glb' if HD else 'mark-iv.glb'),export_apply=True,
+if not MASTER: bpy.ops.export_scene.gltf(filepath=os.path.join(root,'public','mark-iv-hd.glb' if HD else 'mark-iv.glb'),export_apply=True,
     export_format='GLB',export_yup=True,export_animations=False,export_texcoords=False,
     export_cameras=False,export_lights=False,export_extras=False)
 print('Pivots',len(groups),'Source triangles',sum(len(f.vertices)-2 for obs in groups.values() for f in obs[0].data.polygons))
