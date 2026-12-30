@@ -69,7 +69,9 @@ async function run(){
         await wait(()=>window.testStage.sealed&&window.testStage.following)
         assert.equal(await page.locator('#camera').evaluate(v=>getComputedStyle(v).visibility),'hidden')
         await shot('sealed')
-        await page.keyboard.press('Shift')
+        // Like a visitor, tap empty space to wake the immersive controls.
+        if(mobile)await page.touchscreen.tap(12,innerSafeY(mobile))
+        else await page.mouse.click(12,innerSafeY(mobile))
         await page.getByRole('button',{name:'바이저 열기'}).click()
         await wait(()=>window.testStage.lid>.9&&window.testStage.composite.front.visible)
         await show(false)
@@ -91,4 +93,5 @@ async function run(){
     }
   }finally{await browser.close()}
 }
+function innerSafeY(mobile){return mobile?780:560}
 run().catch(error=>{console.error(error);process.exitCode=1})
