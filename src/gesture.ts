@@ -17,7 +17,7 @@ export function facing(hand:Dot[],aspect:number,side:Side){
 }
 
 export function classify(hand:Dot[],aspect:number,raised:boolean,side?:Side):Mode{
-  if(!raised||hand.length!==21)return 'off'
+  if(!raised||hand.length!==21||!hand.every(p=>Number.isFinite(p.x+p.y+p.z)))return 'off'
   const span=dist(hand[0],hand[9],aspect)
   if(span<.012)return 'off'
   let opened=0,folded=0
@@ -34,40 +34,64 @@ export function classify(hand:Dot[],aspect:number,raised:boolean,side?:Side):Mod
   if(opened===3&&(folded&12)===12)return 'volley'
   if(opened===9&&(folded&6)===6)return 'hammer'
   if(opened===14&&dist(hand[4],hand[8],aspect)<.32*span)return 'array'
-  if(opened===15||[7,11,13,14].includes(opened)){
+  if(opened===15){
     const angle=side?facing(hand,aspect,side):1
     if(Math.abs(angle)<.17)return 'off'
     return angle<0?'shield':'beam'
   }
-  if(opened===0&&[15,7,11,13,14].includes(folded))return 'burst'
+  const thumbAway=dist(hand[4],hand[5],aspect)>.76*span&&dist(hand[4],hand[9],aspect)>.94*span&&dist(hand[4],hand[0],aspect)>.69*span
+  if(!thumbAway&&opened===0&&[15,7,11,13,14].includes(folded))return 'burst'
   return 'off'
 }
 
 // Match both wrists together. A greedy assignment can swap both hands as
 // they cross over the reactor. Missing hands are preferable to far matches.
 export function pairHands(costs:number[][]){
-  let best=Infinity
-  let match=[-1,-1]
+  const options:{pair:[number,number],score:number}[]=[]
   for(let l=-1;l<costs.length;l++)for(let r=-1;r<costs.length;r++){
     if(l>=0&&r===l)continue
     const score=(costs[l]?.[0]??1.34)+(costs[r]?.[1]??1.34)
-    if(score<best){best=score;match=[l,r]}
+    if(Number.isFinite(score))options.push({pair:[l,r],score})
   }
-  return match
+  options.sort((a,b)=>a.score-b.score)
+  const best=options[0]
+  return best.pair.map((hand,side)=>options.some(o=>o.score-best.score<.10&&o.pair[side]!==hand)?-1:hand)
+}
+
+// A hand is paired once, on the raw exposure, before any filter or contact
+// calculation. Pose fingertips and handedness resolve crossings, not order.
+export function assignHands(p:Dot[],hands:Dot[][],labels:(Side|null)[],aspect:number){
+  const d=(a:Dot,b:Dot)=>Math.hypot((a.x-b.x)*aspect,a.y-b.y)
+  const trunk=Math.hypot((p[11].x+p[12].x-p[23].x-p[24].x)*aspect,p[11].y+p[12].y-p[23].y-p[24].y)*.5
+  const span=Math.max(.06,d(p[11],p[12]),.70*trunk)
+  return pairHands(hands.map((h,j)=>[0,1].map(i=>{
+    if(h.length!==21||!h.every(v=>Number.isFinite(v.x+v.y+v.z)))return Infinity
+    const wrist=p[15+i],weak=(wrist.visibility??1)<.44
+    const mismatch=labels[j]&&labels[j]!==(['L','R'] as const)[i]
+    const move=d(wrist,h[0])/span
+    if(move>(weak?.87:.56))return Infinity
+    const finger=(key:number,tip:number)=>(p[key+i].visibility??1)>.44?Math.min(.7,d(p[key+i],h[tip])/span):0
+    return move+.25*finger(19,8)+.16*finger(21,4)+(mismatch?.35:0)
+  })))
 }
 
 export class Trigger {
   active:Mode='off'
   private last:Mode='off'
   private since=0
+  private seen=-Infinity
   update(next:Mode,t:number){
+    if(!Number.isFinite(t)||t<=this.seen)return this.active
+    if(t-this.seen>650)this.reset()
+    this.seen=t
     if(this.last!==next){
       this.last=next
       this.since=t
+      if(next!=='off'&&next!==this.active)this.active='off'
     }else if(t-this.since>=(next==='off'?95:120)){
       this.active=next
     }
     return this.active
   }
-  reset(){this.active=this.last='off';this.since=0}
+  reset(){this.active=this.last='off';this.since=0;this.seen=-Infinity}
 }

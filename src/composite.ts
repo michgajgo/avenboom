@@ -16,7 +16,7 @@ const vertexShader=`
 `
 const fragmentShader=`
   uniform sampler2D cameraFrame,clean,control,plate;
-  uniform float age,opening,tilt,hasPlate;
+  uniform float age,opening,tilt,hasPlate,hold;
   uniform vec4 face,feet,aperture;
   uniform float aspect,roll;
   uniform vec2 shadow;
@@ -59,7 +59,9 @@ const fragmentShader=`
       float wipe=smoothstep(-.087,.054,edge)*smoothstep(.035,.70,mask);
       vec3 live=texture2D(cameraFrame,sampleUV).rgb;
       vec3 glow=vec3(.34,.84,1.)*mask*exp(-abs(edge)*43.)*.42*(1.-closed);
-      gl_FragColor=vec4(mix(live,room,max(closed*smoothstep(.04,.78,mask),wipe))+glow,1.);
+      float replace=max(closed*smoothstep(.04,.78,mask),wipe);
+      if(hold>.5)replace=hasPlate>.5?1.:smoothstep(.035,.70,mask);
+      gl_FragColor=vec4(mix(live,room,replace)+glow*(1.-hold),1.);
     #endif
   }
 `
@@ -81,7 +83,7 @@ export class Composite {
   private uniforms={
     crop:{value:new T.Vector2(1,1)},age:{value:-1},
     cameraFrame:{value:texture()},
-    hasPlate:{value:0},plate:{value:texture()},opening:{value:0},tilt:{value:0},
+    hasPlate:{value:0},plate:{value:texture()},opening:{value:0},tilt:{value:0},hold:{value:0},
     aspect:{value:1},roll:{value:0},aperture:{value:new T.Vector4()},
     face:{value:new T.Vector4()},feet:{value:new T.Vector4()},shadow:{value:new T.Vector2()},
     control:{value:field(new Uint8Array(2),1,1,2)},
@@ -167,10 +169,11 @@ export class Composite {
     u.clean.value.needsUpdate=u.control.value.needsUpdate=true
     this.occlusion=layer.occlusion
   }
-  show(age:number,opening=0,frame?:Frame){
+  show(age:number,opening=0,frame?:Frame,hold=false){
     this.back.visible=!!this.source&&age>=0
     const u=this.uniforms
     u.hasPlate.value=Number(this.captured)
+    u.hold.value=Number(hold)
     u.opening.value=frame&&u.face.value.z>0?opening:0
     u.aspect.value=this.aspect
     if(frame&&u.opening.value>0){
@@ -182,7 +185,7 @@ export class Composite {
       u.roll.value=Math.atan2(x.y,x.x)
       u.aperture.value.set(.5-at.x/this.aspect,.5-at.y,.18*size*Math.hypot(x.x,x.y),.225*size)
     }
-    this.front.visible=this.back.visible&&(this.occlusion||u.opening.value>0)
+    this.front.visible=this.back.visible&&!hold&&(this.occlusion||u.opening.value>0)
     this.uniforms.age.value=age
     const ratio=(innerWidth/innerHeight)/this.aspect
     this.uniforms.crop.value.set(Math.min(1,ratio),Math.min(1,1/ratio))

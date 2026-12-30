@@ -38,7 +38,9 @@
     #more{position:absolute;top:max(12px,env(safe-area-inset-top));right:14px;z-index:2;color:#fff;font:500 13px system-ui,sans-serif;text-decoration:none;padding:8px 12px;border-radius:8px;background:rgba(5,8,14,.45);touch-action:auto}
     #exit{pointer-events:auto;touch-action:manipulation;min-height:44px;padding:0 20px;border:0;border-radius:22px;background:#111822c9;color:#fff;font:600 15px system-ui,sans-serif;cursor:pointer}
     #exit{display:none;position:absolute;z-index:2;right:max(14px,env(safe-area-inset-right));bottom:max(14px,env(safe-area-inset-bottom));background:#151820;color:#fff}
-    .live.suited.lost #exit{display:block}
+    .live.acquired.lost #exit{display:block}
+    .live.acquired.lost #tip{bottom:calc(max(14px,env(safe-area-inset-bottom)) + 55px);opacity:1}
+    .live.acquired.lost.quiet #tip{opacity:1}
     #exit:hover{background:#303744}
     button:focus-visible,a:focus-visible{outline:3px solid #77dcff;outline-offset:3px}
     #controls{flex-wrap:wrap;max-width:calc(100% - 24px);transition:opacity .42s}
@@ -63,8 +65,8 @@
     <button id="visor" type="button" hidden>바이저 열기</button>
   </div>
   <div id="tip" role="status"></div>
-  <a id="more" href="./all/">모아 보기</a>
-  <button id="exit" type="button">착용 종료 · 카메라 다시 보기</button>
+  <a id="more" href="https://michgajgo.github.io/avenboom/all/">모아 보기</a>
+  <button id="exit" type="button">착용 종료</button>
   <button id="notice" hidden></button>
   <script type="module" src="/src/main.ts"></script>
 </body>
