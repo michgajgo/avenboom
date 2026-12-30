@@ -68,6 +68,7 @@ export class Frame {
   center=vec()
   unit=1
   tracked={L:false,R:false}
+  gestureReady={L:false,R:false}
   mode:Record<Side,Mode>={L:'off',R:'off'}
   bones:Record<string,Joint>={}
   private uncertain:Record<string,number>={}
@@ -106,6 +107,10 @@ export class Frame {
     const twist=limit(relative(q,waist),.46)
     this.link('Spine','Chest',vec(0,-320/492,15/492),rotation().slerp(twist,.5))
     this.link('Pelvis','Spine',vec(0,-320/492,15/492),rotation().slerp(twist,.5))
+  }
+  core(){
+    const r=this.bones.Reactor
+    return vec(0,0,.071*r.scale.z).applyQuaternion(r.q).add(r.pos)
   }
   head(q:T.Quaternion){
     const local=relative(this.bones.Chest.q,q)
@@ -192,6 +197,7 @@ export class Frame {
     frame.unit=this.unit
     frame.scaleTrust=this.scaleTrust
     frame.tracked=this.tracked
+    frame.gestureReady=this.gestureReady
     frame.mode=this.mode
     frame.pressing=this.pressing
     for(const [name,b] of Object.entries(this.bones)){
@@ -239,6 +245,7 @@ export class Frame {
       this.resolve(a)
     }
     this.tracked=next.tracked
+    this.gestureReady=next.gestureReady
     this.mode=next.mode
     this.pressing=next.pressing
   }
@@ -313,14 +320,15 @@ export function solve(data:Finding,aspect:number,exposure:Finding=data):Frame|nu
   const clouds=data.hands.map(hand=>hand.map(d=>project(d).sub(f.center).divideScalar(unit)))
   // Use the same reactor position before and after assembly. The raw
   // exposure preserves short knocks which the display filters smooth away.
-  const core=xy(f.bones.Reactor.pos)
+  const core=xy(f.core())
   const touchDistance=(d:Dot)=>transform(project(d)).distanceTo(core)
   const observed=exposure.pose, metres=exposure.world
   const canTouch=hasPose&&front>.46&&[11,12].every(k=>(observed[k]?.visibility??0)>.5)
   // Associate hands by distance to both wrists before solving either arm.
   // With a cropped pose the model may put a wrist below the image. Match
   // an otherwise unassigned hand to the nearest shoulder in that case.
-  const matchHand=pairHands(clouds.map((cloud,j)=>sides.map((side,i)=>{
+  const matchHand=data.handSlots?sides.map((_,i)=>clouds[i]?.length===21?i:-1):pairHands(clouds.map((cloud,j)=>sides.map((side,i)=>{
+    if(cloud.length!==21)return Infinity
     const wrist=joints[15+i]
     const weak=!hasPose||(pose[15+i].visibility??0)<.56
     const d=hasPose?xy(cloud[0]).distanceTo(xy(wrist)):Infinity
@@ -367,7 +375,16 @@ export function solve(data:Finding,aspect:number,exposure:Finding=data):Frame|nu
       }
       const dz=wrist.z-c.z
       cloud.forEach(v=>v.z+=dz)
-      f.mode[side]=classify(data.hands[pick],aspect,wrist.y>-.39||wrist.y>elbow.y+.06,side)
+      const rawHand=exposure.hands[pick]
+      const rawWrist=observed[15+i],rawElbow=observed[13+i],rawShoulder=observed[11+i]
+      if(rawHand?.length===21&&rawWrist&&rawElbow&&rawShoulder){
+        const lifted=rawHand[0].y<rawShoulder.y+.34*unit||
+          rawHand[0].y<rawElbow.y-.19*unit&&rawHand[0].y<rawShoulder.y+.57*unit
+        const handLength=project(rawHand[0]).distanceTo(project(rawHand[9]))
+        f.gestureReady[side]=lifted&&(rawWrist.visibility??1)>.32&&(rawElbow.visibility??1)>.29&&
+          handLength>.075*unit&&handLength<.90*unit
+        f.mode[side]=classify(rawHand,aspect,f.gestureReady[side],side)
+      }
     }
     if(pick>=0&&(!hasPose||(pose[13+i].visibility??0)<.45)){
       const projected=midpoint(shoulder,wrist).add(vec(s*.27,-.43,-.12).applyQuaternion(q))

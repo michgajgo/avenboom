@@ -63,7 +63,7 @@ const voice=new MaskVoice((state,message)=>{
   voiceHintUntil=performance.now()+3800
   if(message)wake()
 },open=>{
-  if(stage?.sealed&&haveBody&&live&&!document.hidden)stage.visor=open
+  if(stage?.sealed&&stage.following&&live&&!document.hidden)stage.visor=open
 })
 mic.onclick=()=>void voice.toggle()
 let tracking:Tracking|undefined
@@ -71,9 +71,7 @@ let stream:MediaStream|undefined
 let live=false,paused=false,failed=false
 let sequence=0
 const exit=document.querySelector<HTMLButtonElement>('#exit')!
-let lastPresence=-Infinity
-let haveBody=false
-exit.onclick=()=>stage?.endWear()
+exit.onclick=()=>{if(stage?.worn)stage.endWear();else void start()}
 function alertOnly(message:string,action:()=>void){
   notice.textContent=message
   notice.onclick=action
@@ -85,9 +83,7 @@ function stop(){
   voice.stop()
   mic.hidden=true
   live=false
-  document.body.classList.remove('live','suited','lost')
-  lastPresence=-Infinity
-  haveBody=false
+  document.body.classList.remove('live','suited','lost','acquired')
   tracking?.stop()
   tracking=undefined
   stage?.reset()
@@ -127,8 +123,6 @@ async function run(id:number){
       const w=video.videoWidth,h=video.videoHeight
       const frame=solve(data,w/h,exposure)
       const now=performance.now()
-      haveBody=!!frame&&(!stage.locked||stage.locked===data.id)
-      if(haveBody)lastPresence=now
       stage.receive(frame,data.t,now,data,w/h)
     },()=>onFailure('Tracking unavailable'),stage.quality==='Ultra')
   }catch(e){onFailure(e)}
@@ -171,9 +165,12 @@ const ready=import('./stage').then(({Stage})=>Stage.create(canvas)).then(created
     if(!paused&&!document.hidden){
       if(live)tracking?.step(t,created.locked)
       const suited=live&&created.worn
-      const lost=!haveBody&&t-lastPresence>1100
+      const lost=!created.following
       document.body.classList.toggle('suited',suited)
       document.body.classList.toggle('lost',lost)
+      document.body.classList.toggle('acquired',created.hasWearer)
+      const action=suited?'착용 종료':'카메라 다시 시작'
+      if(exit.textContent!==action)exit.textContent=action
       immersion()
       const current=created.quality
       if(current!==level){
@@ -184,8 +181,8 @@ const ready=import('./stage').then(({Stage})=>Stage.create(canvas)).then(created
       voice.listen(!visor.hidden)
       const label=created.visor?'바이저 닫기':'바이저 열기'
       if(visor.textContent!==label)visor.textContent=label
-      const next=voiceHint&&t<voiceHintUntil?voiceHint:
-        !live||suited?'':haveBody?'가슴 리액터 중앙을 두 번 두드리세요':'카메라에 상체를 비춰 주세요'
+      const next=!live?'':lost&&created.hasWearer?'착용자를 놓쳤어요. 같은 사람이 화면으로 돌아와 주세요.':
+        voiceHint&&t<voiceHintUntil?voiceHint:suited?'':!lost?'가슴 리액터 중앙을 두 번 두드리세요':'카메라에 상체를 비춰 주세요'
       if(next!==status){status=next;tip.textContent=next}
       if(live||!notice.hidden)created.draw(t,live?video:null)
     }

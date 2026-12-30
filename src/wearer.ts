@@ -1,7 +1,7 @@
 import type {Dot} from './vision'
 
 export type Pixels={data:Uint8ClampedArray,width:number,height:number}
-type Candidate={index:number,x:number,y:number,span:number,color:number[]}
+type Candidate={index:number,x:number,y:number,span:number,color:number[],shape?:number}
 const distance=(x:number,y:number,c:Candidate)=>Math.hypot(c.x-x,c.y-y)
 const mix=(a:number,b:number,k:number)=>a+(b-a)*k
 const mean=(a:Dot,b:Dot)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2,z:(a.z+b.z)/2})
@@ -55,24 +55,33 @@ export function describe(p:Dot[],index:number,aspect:number,image?:Pixels):Candi
   const span=Math.max(.055,across*.57,length*.71)
   const color:number[]=[]
   if(image){
-    const samples:number[][]=[[],[],[]]
-    for(const along of [.18,.33,.51]){
-      for(const side of [-.23,-.12,0,.12,.23]){
-        const x=Math.floor(image.width*(mix(chest.x,hip.x,along)+side*(p[11].x-p[12].x)))
-        const y=Math.floor(image.height*(mix(chest.y,hip.y,along)+side*(p[11].y-p[12].y)))
-        if(x<0||x>=image.width||y<0||y>=image.height)continue
-        for(let k=0;k<3;k++)samples[k].push(image.data[4*(y*image.width+x)+k])
+    for(const along of [.18,.34,.53,.73]){
+      for(const side of [.29,.50,.71]){
+        const at=(axis:'x'|'y')=>mix(mix(p[11][axis],p[12][axis],side),mix(p[23][axis],p[24][axis],side),along)
+        const x=Math.round(image.width*at('x')),y=Math.round(image.height*at('y'))
+        if(x<1||x>=image.width-1||y<1||y>=image.height-1){color.push(-1,-1,-1);continue}
+        for(let k=0;k<3;k++){
+          let sum=0
+          for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++)sum+=image.data[4*((y+dy)*image.width+x+dx)+k]
+          color.push(sum/9)
+        }
       }
     }
-    for(const channel of samples)if(channel.length>=5)color.push(channel.sort((a,b)=>a-b)[channel.length>>1])
   }
   return {index,x:chest.x*aspect,y:chest.y,span,color}
 }
 function difference(a:Candidate,b:Candidate){
-  if(a.color.length!==3||b.color.length!==3)return 0
-  const dr=a.color[0]-b.color[0],dg=a.color[1]-b.color[1],db=a.color[2]-b.color[2]
-  const change=(dr+dg+db)/3
-  return Math.hypot(dr-change,dg-change,db-change,change*.57)/128
+  const values:number[]=[]
+  for(let k=0;k<Math.min(a.color.length,b.color.length);k+=3){
+    if(a.color[k]<0||b.color[k]<0)continue
+    const dr=a.color[k]-b.color[k],dg=a.color[k+1]-b.color[k+1],db=a.color[k+2]-b.color[k+2]
+    const light=(dr+dg+db)/3
+    values.push(Math.hypot(dr-light,dg-light,db-light,light*.8)/128)
+  }
+  if(values.length<4)return undefined
+  values.sort((a,b)=>a-b)
+  const count=Math.ceil(values.length*.65)
+  return values.slice(0,count).reduce((a,b)=>a+b,0)/count
 }
 
 export class Wearer {
@@ -83,62 +92,83 @@ export class Wearer {
   private vy=0
   private seen=0
   private missingSince?:number
+  private pending?:{candidate:Candidate,t:number}
   private serial=0
 
-  select(poses:Dot[][],aspect:number,t:number,locked:number,image?:Pixels){
-    const list=poses.map((p,i)=>describe(p,i,aspect,image)).filter(c=>{
-      const p=poses[c.index]
-      return Number.isFinite(c.span)&&Math.max(p[11].visibility??1,p[12].visibility??1)>.28
+  select(poses:Dot[][],aspect:number,t:number,locked:number,image?:Pixels,world:Dot[][]=[]){
+    const lost={index:-1,id:this.serial}
+    if((this.last&&t<=this.seen)||(locked&&locked!==this.serial))return lost
+    const list=poses.flatMap((p,i)=>{
+      if(p.length<33||Math.max(p[11].visibility??1,p[12].visibility??1)<.33)return []
+      const c=describe(p,i,aspect,image),w=world[i]
+      if(w?.length>=33){
+        const length=(a:Dot,b:Dot)=>Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z)
+        const across=length(w[11],w[12]),trunk=length(mean(w[11],w[12]),mean(w[23],w[24]))
+        if(trunk>.12&&across>.09)c.shape=across/trunk
+      }
+      return Number.isFinite(c.x+c.y+c.span)?[c]:[]
     })
     const elapsed=t-this.seen
     const last=this.last
     let best:Candidate|undefined
-    // Do not hand an active suit to a newcomer when the owner walks away.
-    // A long GPU frame is not evidence of absence. Only start the
-    // absence clock when inference actually misses the current wearer.
-    const missing=this.missingSince==null?0:t-this.missingSince
-    if(locked&&(locked!==this.serial||!last||missing>1850))return {index:-1,id:this.serial}
-    if(!last||(!locked&&missing>700)){
+    // The first clear subject owns the camera session, even before wearing.
+    // Elapsed time alone is not evidence that the wearer left.
+    const returning=this.missingSince!=null&&elapsed>360
+    if(!last){
+      const clear=list.filter(({index})=>[11,12].every(i=>(poses[index][i].visibility??1)>.47))
       const score=(c:Candidate)=>distance(aspect/2,.4,c)-.49*Math.min(.58,c.span)
-      best=list.sort((a,b)=>score(a)-score(b))[0]
+      clear.sort((a,b)=>score(a)-score(b))
+      if(clear.length===1||clear[1]&&score(clear[1])-score(clear[0])>.032)best=clear[0]
       if(best){
         this.vx=this.vy=0
         this.reference=best
         this.serial++
       }
     }else{
-      const motion=Math.min(200,elapsed)
+      const motion=elapsed>325||returning?0:Math.min(145,elapsed)
       const x=last.x+motion*this.vx,y=last.y+motion*this.vy
       let cost=Infinity,second=Infinity
       for(const c of list){
         const change=Math.abs(Math.log(c.span/last.span))
-        const move=distance(x,y,c)/Math.max(.094,last.span)
+        const move=distance(x,y,c)/Math.max(.075,last.span)
         const drift=difference(last,c)
-        const appearance=difference(this.reference??last,c)
-        if(move>.57+Math.min(.69,elapsed*.0026)||change>.68)continue
-        if(locked&&(drift>.76||appearance>.95||elapsed>530&&appearance>.43))continue
-        if(locked&&elapsed>1850&&(move>.34||change>.23||appearance>.23||!c.color.length))continue
-        const score=move+.58*change+.75*drift+.48*appearance
+        const ref=this.reference??last
+        const appearance=difference(ref,c)
+        const shape=ref.shape&&c.shape?Math.abs(Math.log(c.shape/ref.shape)):0
+        if(move>(returning?1.45:.47+Math.min(.56,elapsed*.0026))||change>(returning?.82:.65))continue
+        if(shape>.62||(appearance??0)>.86&&((drift??1)>.44||move>.35))continue
+        if(returning&&(Math.min(appearance??Infinity,drift??Infinity)>.26||shape>.31))continue
+        const score=.70*move+.56*change+.50*shape+1.05*(drift??.14)+.56*(appearance??.14)
         const neighbor=this.others.some(o=>{
-          const proximity=distance(o.x,o.y,c)/o.span
-          return proximity<.55 && proximity+.64*difference(o,c)+.19<score
+          const proximity=distance(o.x,o.y,c)/Math.max(.075,o.span)
+          const color=difference(o,c)
+          return proximity<.47&&proximity+.14<move&&(color??.1)<=(drift??.1)+.09
         })
         if(neighbor)continue
         if(score<cost){second=cost;cost=score;best=c}
         else if(score<second)second=score
       }
-      if(locked&&second-cost<.11)best=undefined
+      if(second-cost<.16)best=undefined
+      if(best&&returning){
+        const pending=this.pending
+        if(!pending||t<=pending.t||t-pending.t>1650||distance(pending.candidate.x,pending.candidate.y,best)>.45*best.span||
+           (difference(pending.candidate,best)??1)>.23){
+          this.pending={candidate:best,t}
+          return lost
+        }
+      }
       if(best){
         const dt=Math.max(32,elapsed)
-        this.vx=mix(this.vx,(best.x-last.x)/dt,.58)
-        this.vy=mix(this.vy,(best.y-last.y)/dt,.58)
-        if(!locked)this.reference=best
+        this.vx=returning?0:mix(this.vx,(best.x-last.x)/dt,.58)
+        this.vy=returning?0:mix(this.vy,(best.y-last.y)/dt,.58)
       }
     }
     if(!best){
-      this.missingSince??=t
-      return {index:-1,id:this.serial}
+      if(last)this.missingSince??=t
+      this.pending=undefined
+      return lost
     }
+    this.pending=undefined
     this.missingSince=undefined
     this.others=list.filter(c=>c!==best)
     this.seen=t

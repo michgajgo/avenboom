@@ -86,4 +86,31 @@ test('a long inference does not transfer the suit, actual absence keeps it locke
   assert.equal(owner.select([bystander],1,2390,first.id,frame).index,-1)
   assert.equal(owner.select([],1,2490,first.id,frame).index,-1)
   assert.equal(owner.select([person],1,4900,first.id,frame).index,-1)
+  assert.equal(owner.select([person],1,4900,first.id,frame).index,-1)
+  assert.deepEqual(owner.select([person],1,4980,first.id,frame),{index:0,id:first.id})
+})
+
+test('the owner is not replaced before activation, even by a known similar bystander',async()=>{
+  const {Wearer}=await import('../src/wearer.ts')
+  const tracker=new Wearer(),a=pose(),b=a.map(p=>({...p,x:p.x+.069}))
+  const frame={width:100,height:100,data:new Uint8ClampedArray(40000).fill(100)}
+  const pick=(t,...poses)=>tracker.select(poses,1,t,0,frame)
+  const first=pick(20,a)
+  assert.equal(first.index,0)
+  assert.equal(pick(65,b,a).index,1)
+  assert.equal(pick(120,b).index,-1)
+  assert.equal(pick(1600,b).index,-1)
+  assert.equal(pick(1680,b).index,-1)
+  assert.equal(pick(1720,a).index,-1)
+  assert.deepEqual(pick(1780,b,a),{index:1,id:first.id})
+})
+
+test('the center filter dampens tiny chest motion but follows a deliberate shift',()=>{
+  const m=new Motion(),base=pose(),world=base.map(v=>({...v,x:(1-v.x)*1.7,y:v.y*1.7}))
+  const sample=(t,x)=>m.filter({pose:base.map(v=>({...v,x:v.x+x})),world,face:[],rotation:[],hands:[],id:1,t},1)
+  const xs=[]
+  for(let i=0;i<30;i++)xs.push(solve(sample(i*33,.0013*Math.sin(i*1.4)),1).center.x)
+  assert.ok(Math.max(...xs)-Math.min(...xs)<.0008)
+  for(let i=30;i<39;i++)xs.push(solve(sample(i*33,.05),1).center.x)
+  assert.ok(Math.abs(xs.at(-1)+.05)<.006)
 })

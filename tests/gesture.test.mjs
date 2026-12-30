@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {classify,Trigger} from '../src/gesture.ts'
+import {assignHands,classify,Trigger} from '../src/gesture.ts'
 
 function example(folded,aspect=1){
   const make=(x,y)=>({x:.5+x/aspect,y:.67-y,z:0})
@@ -56,4 +56,35 @@ test('extended fingers select separate attachments',()=>{
     h[4]=h[8]
     assert.equal(classify(h,1,true),mode)
   }
+})
+
+test('two distinct hand exposures are required; switching effects never emits the old one',()=>{
+  const gate=new Trigger()
+  assert.equal(gate.update('beam',100),'off')
+  for(let i=0;i<10;i++)assert.equal(gate.update('beam',100),'off')
+  assert.equal(gate.update('beam',250),'beam')
+  assert.equal(gate.update('shield',280),'off')
+  assert.equal(gate.update('shield',425),'shield')
+  assert.equal(gate.update('shield',1400),'off')
+  gate.reset()
+  assert.equal(gate.update('burst',1450),'off')
+})
+
+test('crossing wrists use handedness; a genuine tie leaves both unassigned',()=>{
+  const p=Array.from({length:33},()=>({x:.5,y:.45,z:0,visibility:1}))
+  p[11]={...p[11],x:.6};p[12]={...p[12],x:.4}
+  const hand=example(false).map(k=>({...k,x:.5+(k.x-.5)*.4,y:.45+(k.y-.67)*.4}))
+  assert.deepEqual(assignHands(p,[hand,hand],['R','L'],1),[1,0])
+  assert.deepEqual(assignHands(p,[hand,hand],[null,null],1),[-1,-1])
+  assert.deepEqual(assignHands(p,[hand.map(k=>({...k,x:k.x+.48}))],['L'],1),[-1,-1])
+})
+
+test('a half-open hand and a thumbs-up are neither palm nor fist',()=>{
+  const open=example(false)
+  const partial=example(true)
+  for(let j=5;j<17;j++)partial[j]=open[j]
+  assert.equal(classify(partial,1,true,'L'),'off')
+  const thumb=example(true)
+  thumb[4]={x:.35,y:.41,z:0}
+  assert.equal(classify(thumb,1,true,'L'),'off')
 })

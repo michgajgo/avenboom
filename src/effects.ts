@@ -1,7 +1,6 @@
 import * as T from 'three'
 import {sides,vec,clamp,smooth,type Suit,type Part} from './suit'
-import {Trigger,type Mode} from './gesture'
-import type { Frame } from './rig'
+import type {Mode} from './gesture'
 import {SEALED} from './sequence'
 
 // The GPU integrates each seed from the core toward a moving socket. Only
@@ -99,7 +98,6 @@ export class Effects {
   private mounts:Part[]=[]
   private joint=vec(0,-1,0)
   private charge=-1
-  private triggers=sides.map(()=>new Trigger())
   private started=[0,0]
   private previous:Mode[]=['off','off']
   private shots=Array.from({length:6},()=>({id:-1,origin:vec(),aim:vec()}))
@@ -152,11 +150,10 @@ export class Effects {
     s.material.opacity=intensity
   }
   reset(){
-    this.triggers.forEach(t=>t.reset())
     this.previous=['off','off']
     this.charge=-1
   }
-  render(frame:Frame,t:number,age:number,pointer:T.Vector3|null,reach:number,count:number,opening:number,flash:number){
+  render(modes:readonly Mode[],t:number,age:number,pointer:T.Vector3|null,reach:number,count:number,opening:number,flash:number){
     for(const v of Object.values(this.flares))v.visible=false
     for(const beam of this.beams)beam.visible=false
     for(const mount of this.mounts)mount.visible=false
@@ -213,10 +210,7 @@ export class Effects {
       const uni=this.suit.paint.uniforms
       uni.beamStrength.value[i]=0
       const touch=pointer&&(pointer.x>=0?1:0)===i
-      const trigger=this.triggers[i]
-      const armed=age===SEALED&&!frame.pressing
-      if(!armed||touch)trigger.reset()
-      const mode=!armed?'off':touch?'beam':trigger.update(frame.mode[side],t)
+      const mode=age!==SEALED?'off':touch?'beam':modes[i]
       const slot=3*i
       if(mode!==this.previous[i]){
         this.started[i]=t

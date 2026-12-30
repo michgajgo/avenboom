@@ -3,7 +3,8 @@ import {Frame,studio} from './rig'
 import {Composite} from './composite'
 import type {Finding} from './vision'
 import {Effects} from './effects'
-import {loadSuit,smooth,vec,type Suit} from './suit'
+import {loadSuit,sides,smooth,vec,type Suit} from './suit'
+import {Trigger,type Mode} from './gesture'
 
 import {Sequence,SEALED,VISOR} from './sequence'
 import {automatic,Guard,presets,type Quality} from './quality'
@@ -20,6 +21,8 @@ export class Stage {
   private sound=new Sound()
   private seen=0
   private missing=false
+  private hands=[new Trigger(),new Trigger()]
+  private handSeen=-Infinity
   private sequence=new Sequence()
   private press?:T.Vector3
   private enhanced=false
@@ -40,6 +43,8 @@ export class Stage {
   visor=false
   get sealed(){return this.sequence.at(performance.now())===SEALED}
   get calibrated(){return this.composite.calibrated}
+  get hasWearer(){return this.subject!==0}
+  get following(){return !!this.target&&!this.missing&&performance.now()-this.seen<1000}
   get quality(){return this.guard.current}
   choose(q:'Auto'|Quality){this.guard.reset(q==='Auto'?this.auto:q)}
   private fence:WebGLSync|null=null
@@ -72,7 +77,7 @@ export class Stage {
   }
   private onCore(x:number,y:number){
     const hub=this.beacon
-    return !!hub&&!this.missing&&this.calibrated&&Math.hypot(hub.x-x,hub.y-y)<=hub.z
+    return !!hub&&this.following&&this.calibrated&&Math.hypot(hub.x-x,hub.y-y)<=hub.z
   }
   hit(x:number,y:number,time=performance.now()){
     this.sound.unlock()
@@ -96,7 +101,8 @@ export class Stage {
     }
     this.release()
   }
-  cancel(){this.sequence.clearTouches();this.release()}
+  cancel(){this.sequence.clearTouches();this.resetHands();this.release()}
+  private resetHands(){this.hands.forEach(hand=>hand.reset());this.handSeen=-Infinity}
   get worn(){return this.sequence.at(performance.now())>=0}
   get locked(){return this.worn?this.subject:0}
   endWear(){
@@ -104,6 +110,7 @@ export class Stage {
     this.sequence=new Sequence()
     this.sound.at(-1)
     this.effects.reset()
+    this.resetHands()
     this.release()
   }
   release(){this.pointer=undefined;this.press=undefined}
@@ -123,7 +130,7 @@ export class Stage {
     if(data?.empty&&data.snapshot&&!this.worn){
       this.cancel();this.composite.capture(data.snapshot,aspect);this.missing=true;return
     }
-    if(!f||data&&this.locked&&this.subject!==data.id){
+    if(!f||data&&this.subject&&this.subject!==data.id){
       if(data?.snapshot&&'close' in data.snapshot)data.snapshot.close()
       this.cancel()
       this.missing=true
@@ -135,7 +142,7 @@ export class Stage {
         this.suit.paint.probe(data.layer)
         this.lastProbe=now
       }
-      if(data.id!==this.subject){this.frame=undefined;this.subject=data.id}
+      if(!this.subject){this.frame=undefined;this.subject=data.id}
     }
     if(!this.frame||(this.sequence.at(now)<0&&now-this.seen>(this.missing?2600:7000))){
       this.release()
@@ -149,8 +156,18 @@ export class Stage {
     }
     this.target=f
     if(this.calibrated){
+      if(now-this.seen>=1000)this.cancel()
       this.sequence.contact('L',f.contacts.L,t)
       this.sequence.contact('R',f.contacts.R,t)
+    }
+    if(this.sequence.at(now)!==SEALED||f.pressing)this.resetHands()
+    else{
+      const fresh=data?.handsFresh!==false&&t>this.handSeen
+      if(fresh)this.handSeen=t
+      for(const [i,side] of sides.entries()){
+        if(!f.gestureReady[side])this.hands[i].reset()
+        else if(fresh)this.hands[i].update(f.mode[side],t)
+      }
     }
     this.missing=false
     this.seen=now
@@ -195,7 +212,8 @@ export class Stage {
     this.suit.paint.uniforms.economy.value=Number(this.quality==='Saver'||this.software)
     this.lastDraw=t
     this.resize()
-    if(video&&this.target&&this.frame)this.frame.follow(this.target,dt)
+    const following=!video||!this.missing&&t-this.seen<1000
+    if(video&&following&&this.target&&this.frame)this.frame.follow(this.target,dt)
     const f=video?this.frame:studio(t/1000,.21+.125*Math.sin(t*.00045))
     const age=video?this.sequence.at(t):SEALED
     // During a dropout hold the last suit over the plate until deliberate exit.
@@ -221,7 +239,7 @@ export class Stage {
       this.camera.updateProjectionMatrix()
     }
     const facing=vec(0,0,1).applyQuaternion(f.bones.Cowl.q).z
-    this.composite.show(video?age:-1,facing<.18?0:this.lid*smooth(age,2.75,3.13),f)
+    this.composite.show(video?age:-1,!following||facing<.18?0:this.lid*smooth(age,2.75,3.13),f,!following)
     for(const [name,bone] of Object.entries(f.bones)){
       const p=this.suit.parts[name]
       p.visible=age>=0
@@ -258,15 +276,18 @@ export class Stage {
     const active=age<0?disc:reactor
     const core=vec(0,0,.071*active.scale.z).applyQuaternion(active.quaternion).add(active.position)
 
-    this.beacon=video?vec((core.x-this.camera.left)*innerWidth/width,(this.camera.top-core.y)*innerHeight/height,
+    const coreFacing=vec(0,0,1).applyQuaternion(active.quaternion).z
+    this.beacon=video&&following&&coreFacing>.18?vec((core.x-this.camera.left)*innerWidth/width,(this.camera.top-core.y)*innerHeight/height,
       Math.max(22,.15*active.scale.x*innerHeight/height)):undefined
     this.suit.sync(age>=0)
     const paint=this.suit.paint
     paint.uniforms.deployment.value=age
     paint.uniforms.eyePower.value=(1-this.lid)*smooth(age,4.05,SEALED)
     paint.uniforms.power.value=(age<0?.83+.08*Math.sin(t*.004):.73+.27*smooth(age,.18,.54))+.72*this.sequence.flash(t)
-    const touch=this.pointer&&!this.press?vec(this.camera.left+width*this.pointer.x,this.camera.top-height*this.pointer.y):null
-    this.effects.render(f,t,age,touch,Math.hypot(height,width)*1.38,this.reduce?0:presets[this.quality].particles,this.lid,flash)
+    const usable=following&&!this.target?.pressing
+    const touch=usable&&this.pointer&&!this.press?vec(this.camera.left+width*this.pointer.x,this.camera.top-height*this.pointer.y):null
+    const modes:readonly Mode[]=usable&&t-this.handSeen<650?this.hands.map(hand=>hand.active):['off','off']
+    this.effects.render(modes,t,age,touch,Math.hypot(height,width)*1.38,this.reduce?0:presets[this.quality].particles,this.lid,flash)
     this.renderer.render(this.scene,this.camera)
     if(video instanceof HTMLVideoElement&&this.suit.paint.uniforms.economy.value){
       this.fence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0)

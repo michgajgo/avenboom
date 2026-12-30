@@ -74,6 +74,8 @@ test('turning through both profiles and the back keeps the same width and all so
     }
     close(f.bones.Cowl.q.angleTo(f.bones.Visor.q),0)
     close(f.bones.Chest.q.angleTo(f.bones.Reactor.q),0)
+    const chest=f.bones.Chest
+    close(f.core().distanceTo(vec(0,-.337,.492).applyQuaternion(chest.q).add(chest.pos)),0)
   }
 })
 test('one inverted observation or a briefly hidden wrist cannot flip the armor',()=>{
@@ -159,7 +161,7 @@ test('each Mark 50 triangle has a rigid latch and normalized shading normals',()
 
 test('resolve the same fresh fingertip on the tracked reactor, not the wrist alone',()=>{
   const data=sample(0), f=solve(data,aspect)
-  const p=f.bones.Reactor.pos.clone().multiplyScalar(f.unit).add(f.center)
+  const p=f.core().multiplyScalar(f.unit).add(f.center)
   const core={x:.5-p.x/aspect,y:.5-p.y,z:0,visibility:.99}
   const wrist={...core,x:core.x+.28*f.unit/aspect}
   data.pose[15]=wrist

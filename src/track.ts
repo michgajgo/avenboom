@@ -1,5 +1,5 @@
 import type {Finding,Dot} from './vision'
-import {AutoFit} from './wearer.ts'
+import {AutoFit,describe} from './wearer.ts'
 type Detector=Awaited<ReturnType<typeof import('./vision')['makeDetector']>>
 
 const alpha=(dt:number,hz:number)=>1/(1+1/(2*Math.PI*hz*dt))
@@ -8,17 +8,20 @@ export class Euro {
   private raw=0
   private speed=0
   private last=-Infinity
-  sample(x:number,t:number,confidence=1){
+  sample(x:number,t:number,confidence=1,dead=0){
     const dt=(t-this.last)*.001
     if(dt<=0)return this.value
     this.last=t
     if(dt>.32){this.speed=0;return this.value=this.raw=x}
     const trust=Math.max(0,Math.min(1,(confidence-.14)/.62))
+    if(!trust){this.speed=0;return this.value}
     const delta=(x-this.raw)/dt
     this.speed+=alpha(dt,3)*(trust*Math.max(-4,Math.min(4,delta))-this.speed)
     this.raw=x
+    const gap=x-this.value
+    const quiet=Math.abs(gap)<dead
     const gain=alpha(dt,1.25+13*Math.abs(this.speed))*trust
-    this.value+=gain*(x-this.value)+this.speed*Math.min(.032,dt)*(1-gain)*.57
+    this.value+=quiet?.075*gain*gap:gain*gap+this.speed*Math.min(.032,dt)*(1-gain)*(dead?.22:.57)
     return this.value
   }
 }
@@ -27,23 +30,27 @@ export class Euro {
 export class Motion {
   private bank:Record<string,Euro[]>={}
   private id=-1
+  private aspect=0
   private fit=new AutoFit()
   filter(f:Finding,aspect:number){
     if(this.id!==f.id){this.bank={};this.id=f.id;this.fit=new AutoFit()}
-    if(f.pose.length<33)return f
+    if(Math.abs(this.aspect-aspect)>.02)this.bank={}
+    this.aspect=aspect
+    if(f.pose.length<33){this.bank={};return f}
+    const span=describe(f.pose,0,aspect).span
     const cloud=(key:string,dots:Dot[],weights=dots)=>{
       const filters=this.bank[key]??=[]
       return dots.map((d,i)=>{
-        const run=(j:number,x:number)=>(filters[i*3+j]??=new Euro()).sample(x,f.t,weights[i]?.visibility)
+        const torso=(key==='pose'||key==='world')&&(i===11||i===12||i===23||i===24)
+        const run=(j:number,x:number)=>{
+          const dead=torso?(key==='world'?.0034:span*.011/(j===1?1:aspect)):0
+          return (filters[i*3+j]??=new Euro()).sample(x,f.t,weights[i]?.visibility,dead)
+        }
         return {x:run(0,d.x),y:run(1,d.y),z:run(2,d.z),visibility:d.visibility}
       })
     }
     const pose=cloud('pose',f.pose),world=cloud('world',f.world,f.pose),face=cloud('face',f.face)
-    const hands=f.hands.map((hand,i)=>{
-      const dist=(p:Dot)=>Math.hypot((p.x-hand[0].x)*aspect,p.y-hand[0].y)
-      const side=f.anatomical[i]??(dist(pose[15])<dist(pose[16])?'L':'R')
-      return cloud(side,hand)
-    })
+    const hands=f.hands.map((hand,i)=>hand.length?cloud('hand'+i,hand):[])
     return {...f,pose,world,face,hands,fit:this.fit.update(pose,world,face,aspect)}
   }
 }
@@ -60,8 +67,19 @@ export class Tracking {
   private stopped=false
   private startup=0
   private fallbackStarted=false
+  private owner=0
+  private isolated=false
   private motion=new Motion()
-  private deliver(result:Finding){this.found(this.motion.filter(result,this.video.videoWidth/this.video.videoHeight),result)}
+  private deliver(result:Finding){
+    // A new detector cannot prove it has the same owner. Keep the active
+    // suit frozen until the camera session is explicitly restarted.
+    if(this.isolated){
+      if(result.snapshot&&'close' in result.snapshot)result.snapshot.close()
+      return
+    }
+    if(result.pose.length>=33)this.owner=result.id
+    this.found(this.motion.filter(result,this.video.videoWidth/this.video.videoHeight),result)
+  }
 
   private video:HTMLVideoElement
   private found:(result:Finding,exposure:Finding)=>void
@@ -91,6 +109,7 @@ export class Tracking {
   private async fallback(error?:unknown){
     if(this.stopped||this.fallbackStarted)return
     this.fallbackStarted=true
+    this.isolated=this.owner!==0
     if(error)console.warn('Using main-thread vision',error)
     this.stopWorker()
     this.ready=false
@@ -115,7 +134,7 @@ export class Tracking {
   }
   step(t:number,locked:number){
     const v=this.video
-    if(this.stopped||!this.ready||this.busy||v.readyState<2||v.currentTime===this.lastFrame||t-this.lastTime<31)return
+    if(this.stopped||this.isolated||!this.ready||this.busy||v.readyState<2||v.currentTime===this.lastFrame||t-this.lastTime<31)return
     this.lastFrame=v.currentTime
     this.lastTime=t
     if(this.worker){
